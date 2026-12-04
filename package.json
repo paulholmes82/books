@@ -1,0 +1,15 @@
+{
+  "name": "books",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Personal book tracker and recommender: server for the Android app",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "DB_PATH=./data/dev.db node --watch src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

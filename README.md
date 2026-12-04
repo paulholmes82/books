@@ -1,0 +1,107 @@
+# Books
+
+A personal book tracker and recommender: an Android app backed by a small
+server that runs in Docker on the Mac Mini.
+
+```
+Android app (Expo / React Native)      ← milestone 2
+   │  HTTPS via Cloudflare Tunnel + Access (service token)
+   ▼
+books.paulholmes.xyz → Mac Mini, Docker
+   └─ this server (Node 22, no dependencies)
+        ├─ SQLite database (./data/books.db)
+        ├─ Open Library → Google Books: book details, covers, ISBN lookup
+        └─ Claude (recommendations, chat) + Groq (small jobs)   ← milestones 5–6
+```
+
+## Requirements (agreed)
+
+Personal use only, Android, data on the Mac Mini, AI budget of a few $/month.
+
+**Must have (v1)**
+1. Add a book by searching title/author, or by scanning its barcode
+2. Status: want to read / reading / read / abandoned
+3. Whole-star rating (1–5), start/finish dates (re-reads allowed), notes, tags
+4. Library: filter by status or tag, sort, search
+5. Log books offline on the phone; sync when back online
+6. Recommendations from ratings, history and chosen genres/authors, never repeating a book already logged
+7. AI chat recommendations ("like X but shorter"), each saying *why it suits me*
+8. One tap to add a recommendation to Want to Read
+9. "Not interested" / "already read" feedback that improves later suggestions
+
+**Should have (v1.1):** reading stats (books per year, ratings, genres, pages).
+
+**Not now:** sharing/social, iPhone, Goodreads import, goals, reminders,
+buy/library links, Audiobookshelf/Calibre-Web/Readarr integrations.
+
+## Milestones
+
+| # | Milestone | State |
+|---|-----------|-------|
+| 1 | Server: Docker, database, book search, ISBN lookup, library API, Access check | **done** |
+| 2 | Android app skeleton: talks to the server, search and add | next |
+| 3 | Library screens: status, ratings, dates, notes, tags, filters; offline + sync | |
+| 4 | Barcode scanning | |
+| 5 | Preferences + recommendations with reasons and feedback (Claude) | |
+| 6 | AI chat | |
+| 7 | Polish, nightly database backup, install the APK | |
+| 8 | Reading stats (v1.1) | |
+
+## API
+
+| Method | Path | What it does |
+|--------|------|--------------|
+| GET | `/api/health` | Is the server up? |
+| GET | `/api/search?q=dune&limit=20` | Find books by title/author |
+| GET | `/api/isbn/9780441013593` | Look up a barcode; also says if it's already in your library |
+| GET | `/api/books?status=read&tag=sci-fi&sort=rating` | Your library (`sort`: updated, added, title, rating) |
+| POST | `/api/books` | Add a book (409 with the existing book if it's already there) |
+| GET | `/api/books/:id` | One book |
+| PATCH | `/api/books/:id` | Change any fields, e.g. `{"status":"read","rating":5}` |
+| DELETE | `/api/books/:id` | Remove a book |
+
+A book looks like:
+
+```json
+{
+  "id": "uuid", "title": "Dune", "subtitle": null, "authors": ["Frank Herbert"],
+  "year": 1965, "isbn13": "9780441013593", "pages": 612, "subjects": ["Science fiction"],
+  "coverUrl": "https://covers.openlibrary.org/b/id/11481354-M.jpg",
+  "olWorkKey": "/works/OL893415W", "googleId": null,
+  "status": "read", "rating": 5, "notes": "...", "tags": ["sci-fi"],
+  "createdAt": 1764849600000, "updatedAt": 1764849600000, "deletedAt": null
+}
+```
+
+The phone may send its own `id` (a UUID) when adding a book, so books created
+offline keep the same id after syncing.
+
+## Running it
+
+```sh
+npm test                 # 21 tests, no network needed
+npm run dev              # local server on :8430 with ./data/dev.db
+
+cp .env.example .env     # on the Mac Mini, then edit
+docker compose up -d --build
+curl http://localhost:8430/api/health
+```
+
+## Cloudflare setup (books.paulholmes.xyz)
+
+The same pattern as The Long Run:
+
+1. **Tunnel:** in Cloudflare Zero Trust → Networks → Tunnels, add a public
+   hostname `books.paulholmes.xyz` → `http://host.docker.internal:8430`
+   (or whatever address your other services use).
+2. **Access app:** Access → Applications → add a self-hosted app for
+   `books.paulholmes.xyz`. Copy its *Application Audience (AUD) tag* into
+   `ACCESS_AUD`, and your team domain into `ACCESS_TEAM_DOMAIN`.
+3. **Service token for the phone:** Access → Service Auth → create a service
+   token, and add a policy to the app with action **Service Auth** that allows
+   it. The Android app sends it as `CF-Access-Client-Id` /
+   `CF-Access-Client-Secret` headers. Keep the secret out of git.
+
+The server checks the Access token itself as a second lock: if the Access app
+were ever removed, requests through the tunnel are refused rather than served.
+Requests on the home network (e.g. `http://192.168.x.x:8430`) are not checked.

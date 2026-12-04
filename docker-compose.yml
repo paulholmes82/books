@@ -1,0 +1,16 @@
+services:
+  books:
+    build: .
+    container_name: books
+    ports:
+      - "8430:8430"
+    environment:
+      # Cloudflare Access app for books.paulholmes.xyz (see README "Cloudflare setup").
+      # Leave all three empty to run on the home network only.
+      - PUBLIC_HOST=${PUBLIC_HOST:-}
+      - ACCESS_TEAM_DOMAIN=${ACCESS_TEAM_DOMAIN:-}
+      - ACCESS_AUD=${ACCESS_AUD:-}
+      - GOOGLE_BOOKS_API_KEY=${GOOGLE_BOOKS_API_KEY:-}
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
