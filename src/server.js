@@ -24,7 +24,7 @@ const app = createApp({
 });
 
 const server = http.createServer(app);
-server.listen(PORT, () => console.log(`books server on :${PORT} (db ${DB_PATH})`));
+server.listen(PORT, () => console.log(`reads server on :${PORT} (db ${DB_PATH})`));
 
 function shutdown() {
   server.close(() => { db.close(); process.exit(0); });

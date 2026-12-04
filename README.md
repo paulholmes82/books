@@ -1,4 +1,4 @@
-# Books
+# Reads
 
 A personal book tracker and recommender: an Android app backed by a small
 server that runs in Docker on the Mac Mini.
@@ -7,7 +7,7 @@ server that runs in Docker on the Mac Mini.
 Android app (Expo / React Native)      ← milestone 2
    │  HTTPS via Cloudflare Tunnel + Access (service token)
    ▼
-books.paulholmes.xyz → Mac Mini, Docker
+reads.paulholmes.xyz → Mac Mini, Docker
    └─ this server (Node 22, no dependencies)
         ├─ SQLite database (./data/books.db)
         ├─ Open Library → Google Books: book details, covers, ISBN lookup
@@ -82,20 +82,20 @@ offline keep the same id after syncing.
 npm test                 # 21 tests, no network needed
 npm run dev              # local server on :8430 with ./data/dev.db
 
-cp .env.example .env     # on the Mac Mini, then edit
+cp .env.example .env     # on the Mac Mini (~/docker/reads), then edit
 docker compose up -d --build
 curl http://localhost:8430/api/health
 ```
 
-## Cloudflare setup (books.paulholmes.xyz)
+## Cloudflare setup (reads.paulholmes.xyz)
 
 The same pattern as The Long Run:
 
 1. **Tunnel:** in Cloudflare Zero Trust → Networks → Tunnels, add a public
-   hostname `books.paulholmes.xyz` → `http://host.docker.internal:8430`
+   hostname `reads.paulholmes.xyz` → `http://host.docker.internal:8430`
    (or whatever address your other services use).
 2. **Access app:** Access → Applications → add a self-hosted app for
-   `books.paulholmes.xyz`. Copy its *Application Audience (AUD) tag* into
+   `reads.paulholmes.xyz`. Copy its *Application Audience (AUD) tag* into
    `ACCESS_AUD`, and your team domain into `ACCESS_TEAM_DOMAIN`.
 3. **Service token for the phone:** Access → Service Auth → create a service
    token, and add a policy to the app with action **Service Auth** that allows

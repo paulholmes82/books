@@ -1,5 +1,5 @@
 {
-  "name": "books",
+  "name": "reads",
   "version": "0.1.0",
   "private": true,
   "description": "Personal book tracker and recommender: server for the Android app",

@@ -4,7 +4,7 @@
 // which source it came from.
 const { toIsbn13 } = require('./isbn');
 
-const UA = 'books-app/0.1 (personal reading tracker)';
+const UA = 'reads-app/0.1 (personal reading tracker)';
 const OL_FIELDS = 'key,title,subtitle,author_name,first_publish_year,isbn,cover_i,number_of_pages_median,subject';
 
 function createLookup({ fetch = globalThis.fetch, googleKey = '', timeoutMs = 8000 } = {}) {

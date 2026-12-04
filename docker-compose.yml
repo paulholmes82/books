@@ -1,11 +1,11 @@
 services:
-  books:
+  reads:
     build: .
-    container_name: books
+    container_name: reads
     ports:
       - "8430:8430"
     environment:
-      # Cloudflare Access app for books.paulholmes.xyz (see README "Cloudflare setup").
+      # Cloudflare Access app for reads.paulholmes.xyz (see README "Cloudflare setup").
       # Leave all three empty to run on the home network only.
       - PUBLIC_HOST=${PUBLIC_HOST:-}
       - ACCESS_TEAM_DOMAIN=${ACCESS_TEAM_DOMAIN:-}
