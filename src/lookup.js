@@ -7,6 +7,22 @@ const { toIsbn13 } = require('./isbn');
 const UA = 'reads-app/0.1 (personal reading tracker)';
 const OL_FIELDS = 'key,title,subtitle,author_name,first_publish_year,isbn,cover_i,number_of_pages_median,subject';
 
+// Results that aren't the book itself: summaries, study guides, box sets...
+const CLUTTER = /\b(summary|summaries|study guide|sparknotes|cliffs ?notes|workbook|analysis of|book review|review and analysis|box(ed)? set|boxset|collection set|books? \d+\s*[-–]\s*\d+)\b|\s\/\s/i;
+
+/** Drop clutter (unless the search asked for it) and repeated works/ISBNs. */
+function tidy(results, q) {
+  const wantsClutter = CLUTTER.test(q);
+  const seen = new Set();
+  return results.filter((b) => {
+    if (!wantsClutter && (CLUTTER.test(b.title) || CLUTTER.test(b.subtitle || '') || b.authors.some((a) => /summary/i.test(a)))) return false;
+    const key = b.olWorkKey || b.isbn13 || `${b.title}|${b.authors[0] || ''}`.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function createLookup({ fetch = globalThis.fetch, googleKey = '', timeoutMs = 8000 } = {}) {
   async function getJSON(url) {
     const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(timeoutMs) });
@@ -80,8 +96,10 @@ function createLookup({ fetch = globalThis.fetch, googleKey = '', timeoutMs = 80
 
   return {
     /** Free-text search by title and/or author. */
-    search(q, limit = 20) {
-      return withFallback(() => openLibrary({ q }, limit), () => google(q, limit));
+    async search(q, limit = 20) {
+      // Ask for extra so there are still enough after tidying.
+      const raw = await withFallback(() => openLibrary({ q }, Math.min(limit * 2, 40)), () => google(q, Math.min(limit * 2, 40)));
+      return tidy(raw, q).slice(0, limit);
     },
     /** Look up one book by barcode/ISBN. Returns a book or null. */
     async byIsbn(raw) {
@@ -94,4 +112,4 @@ function createLookup({ fetch = globalThis.fetch, googleKey = '', timeoutMs = 80
   };
 }
 
-module.exports = { createLookup };
+module.exports = { createLookup, tidy };

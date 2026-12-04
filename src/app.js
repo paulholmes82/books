@@ -8,11 +8,13 @@
 //   GET    /api/books/:id
 //   PATCH  /api/books/:id              change status, rating, notes, tags...
 //   DELETE /api/books/:id
+//   POST   /api/sync                   the phone's two-way sync (see sync.js)
 const { validateBook } = require('./validate');
 const { viaTunnel, tokenFrom } = require('./access');
 const { STATUSES } = require('./db');
+const { createSync } = require('./sync');
 
-const MAX_BODY = 1024 * 1024;
+const MAX_BODY = 8 * 1024 * 1024; // a first sync can carry the whole library
 
 class HttpError extends Error {
   constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; }
@@ -48,6 +50,7 @@ async function upstream(fn) {
 
 function createApp({ db, lookup, verifyAccess = null, publicHost = '', log = console }) {
   // [method, pattern, handler]; :params become named groups.
+  const sync = createSync(db);
   const routes = [];
   const route = (method, pattern, handler) => {
     const re = new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$');
@@ -111,6 +114,16 @@ function createApp({ db, lookup, verifyAccess = null, publicHost = '', log = con
   route('DELETE', '/api/books/:id', ({ params }) => {
     if (!db.deleteBook(params.id)) throw new HttpError(404, 'book not found');
     return [200, { ok: true }];
+  });
+
+  route('POST', '/api/sync', async ({ req }) => {
+    const body = await readJSON(req);
+    try {
+      return [200, sync(body)];
+    } catch (e) {
+      if (e.status) throw new HttpError(e.status, e.message);
+      throw e;
+    }
   });
 
   return async function handle(req, res) {

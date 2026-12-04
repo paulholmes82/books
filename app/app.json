@@ -2,7 +2,7 @@
   "expo": {
     "name": "Reads",
     "slug": "reads",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -14,11 +14,15 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "xyz.paulholmes.reads"
+      "package": "xyz.paulholmes.reads",
+      "versionCode": 2
     },
     "plugins": [
       "expo-router",
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-sqlite",
+      "@react-native-community/datetimepicker",
+      "./plugins/with-reads-android.js"
     ],
     "scheme": "reads"
   }

@@ -81,4 +81,63 @@ function validateBook(body, { partial = false } = {}) {
   return { value };
 }
 
-module.exports = { validateBook };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function timestamp(v, field, { optional = false } = {}) {
+  if (v == null && optional) return null;
+  if (!Number.isInteger(v) || v <= 0) throw new Error(`${field} must be a timestamp in milliseconds`);
+  return v;
+}
+
+function day(v, field) {
+  if (v == null || v === '') return null;
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error(`${field} must be a date like 2026-12-04`);
+  const d = new Date(v + 'T00:00:00Z');
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) throw new Error(`${field} is not a real date`);
+  return v;
+}
+
+/** A whole book row sent by the phone during sync: id and timestamps required. */
+function validateSyncBook(body) {
+  if (!body || typeof body !== 'object') return { error: 'book must be an object' };
+  if (typeof body.id !== 'string' || !UUID.test(body.id)) return { error: 'book id must be a UUID' };
+  const { value, error } = validateBook(body);
+  if (error) return { error: `book ${body.id}: ${error}` };
+  try {
+    value.createdAt = timestamp(body.createdAt, 'createdAt');
+    value.updatedAt = timestamp(body.updatedAt, 'updatedAt');
+    value.deletedAt = timestamp(body.deletedAt, 'deletedAt', { optional: true });
+    if (!value.status) value.status = 'want_to_read';
+  } catch (e) {
+    return { error: `book ${body.id}: ${e.message}` };
+  }
+  return { value };
+}
+
+/** One reading session (a read or re-read of a book). */
+function validateRead(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'read must be an object' };
+  const id = body.id;
+  if (typeof id !== 'string' || !UUID.test(id)) return { error: 'read id must be a UUID' };
+  if (typeof body.bookId !== 'string' || !UUID.test(body.bookId)) return { error: `read ${id}: bookId must be a UUID` };
+  const allowed = ['id', 'bookId', 'startedOn', 'finishedOn', 'createdAt', 'updatedAt', 'deletedAt'];
+  const unknown = Object.keys(body).find((k) => !allowed.includes(k));
+  if (unknown) return { error: `read ${id}: unknown field: ${unknown}` };
+  try {
+    const value = {
+      id: id.toLowerCase(),
+      bookId: body.bookId.toLowerCase(),
+      startedOn: day(body.startedOn, 'startedOn'),
+      finishedOn: day(body.finishedOn, 'finishedOn'),
+      createdAt: timestamp(body.createdAt, 'createdAt'),
+      updatedAt: timestamp(body.updatedAt, 'updatedAt'),
+      deletedAt: timestamp(body.deletedAt, 'deletedAt', { optional: true }),
+    };
+    if (value.startedOn && value.finishedOn && value.finishedOn < value.startedOn) throw new Error('finishedOn is before startedOn');
+    return { value };
+  } catch (e) {
+    return { error: `read ${id}: ${e.message}` };
+  }
+}
+
+module.exports = { validateBook, validateSyncBook, validateRead };

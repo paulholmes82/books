@@ -160,3 +160,15 @@ test('with no Access check configured, tunnel traffic is refused', async (t) => 
   assert.equal((await s.call('GET', '/api/books')).status, 200);
   assert.equal((await s.call('GET', '/api/books', undefined, { 'cf-connecting-ip': '1.2.3.4' })).status, 403);
 });
+
+test('POST /api/sync works over HTTP and reports bad input as 400', async (t) => {
+  const s = await start(); t.after(s.close);
+  const id = '1b4e28ba-2fa1-41d2-883f-0016d3cca427';
+  const r = await s.call('POST', '/api/sync', { since: 0, books: [{ id, title: 'Dune', createdAt: 1, updatedAt: 1 }] });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.books[0].id, id);
+  assert.equal((await s.call('GET', `/api/books/${id}`)).body.book.title, 'Dune');
+  const bad = await s.call('POST', '/api/sync', { books: [{ id: 'x' }] });
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /UUID/);
+});

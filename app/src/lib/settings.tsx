@@ -2,7 +2,7 @@
 // storage (Android Keystore via expo-secure-store). Never in the code or git.
 import * as SecureStore from 'expo-secure-store';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { createApi, type Api, type ServerConfig } from './api';
+import { cleanTokenPart, createApi, type Api, type ServerConfig } from './api';
 
 const KEY = 'reads.server-config';
 const EMPTY: ServerConfig = { baseUrl: '', clientId: '', clientSecret: '' };
@@ -31,7 +31,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const save = useCallback(async (c: ServerConfig) => {
-    const clean = { baseUrl: c.baseUrl.trim(), clientId: c.clientId.trim(), clientSecret: c.clientSecret.trim() };
+    const clean = { baseUrl: c.baseUrl.trim(), clientId: cleanTokenPart(c.clientId), clientSecret: cleanTokenPart(c.clientSecret) };
     await SecureStore.setItemAsync(KEY, JSON.stringify(clean));
     setConfig(clean);
   }, []);

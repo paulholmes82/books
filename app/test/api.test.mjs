@@ -86,3 +86,13 @@ test('bookKey prefers the Open Library work, then ISBN', () => {
   assert.equal(bookKey({ olWorkKey: null, isbn13: '978', title: 'A', authors: [] }), '978');
   assert.equal(bookKey({ olWorkKey: null, isbn13: null, title: 'Dune', authors: ['Frank Herbert'] }), 'dune|frank herbert');
 });
+
+test('a pasted "CF-Access-Client-Id:" label is ignored', async () => {
+  const { cleanTokenPart } = await import('../src/lib/api.ts');
+  assert.equal(cleanTokenPart(' CF-Access-Client-Id: abc.access '), 'abc.access');
+  assert.equal(cleanTokenPart('cf-access-client-secret:xyz'), 'xyz');
+  assert.equal(cleanTokenPart('abc.access'), 'abc.access');
+  const f = fake(() => json(200, { ok: true }));
+  await createApi({ ...CONFIG, clientId: 'CF-Access-Client-Id: id.access' }, f).health();
+  assert.equal(f.calls[0].headers['CF-Access-Client-Id'], 'id.access');
+});

@@ -49,6 +49,19 @@ const MIGRATIONS = [
      deleted_at   INTEGER
    );
    CREATE INDEX reads_book ON reads(book_id);`,
+
+  // Revision numbers for sync: every write takes the next number from one
+  // counter, so the phone can ask "what changed since revision N?" without
+  // relying on the phone's and server's clocks agreeing.
+  `ALTER TABLE books ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE reads ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+   UPDATE books SET rev = rowid;
+   UPDATE reads SET rev = (SELECT COALESCE(MAX(rev), 0) FROM books) + rowid;
+   INSERT INTO meta (key, value) VALUES ('rev',
+     (SELECT MAX(r) FROM (SELECT COALESCE(MAX(rev), 0) AS r FROM books UNION ALL SELECT COALESCE(MAX(rev), 0) FROM reads)));
+   CREATE INDEX books_rev ON books(rev);
+   CREATE INDEX reads_rev ON reads(rev);`,
 ];
 
 function openDb(file, { now = () => Date.now() } = {}) {
@@ -100,9 +113,13 @@ function openDb(file, { now = () => Date.now() } = {}) {
   }
 
   const getStmt = db.prepare('SELECT * FROM books WHERE id = ?');
+  const revStmt = db.prepare("UPDATE meta SET value = value + 1 WHERE key = 'rev' RETURNING value");
+  const nextRev = () => revStmt.get().value;
 
   return {
     raw: db,
+    nextRev,
+    rowToBook,
 
     getBook(id) {
       return rowToBook(getStmt.get(id));
@@ -121,7 +138,7 @@ function openDb(file, { now = () => Date.now() } = {}) {
     createBook(fields) {
       const t = now();
       const id = fields.id || crypto.randomUUID();
-      const cols = { ...toParams(fields), id, created_at: t, updated_at: t };
+      const cols = { ...toParams(fields), id, created_at: t, updated_at: t, rev: nextRev() };
       const names = Object.keys(cols);
       db.prepare(`INSERT INTO books (${names.join(',')}) VALUES (${names.map((n) => '@' + n).join(',')})`).run(prefix(cols));
       return this.getBook(id);
@@ -131,6 +148,7 @@ function openDb(file, { now = () => Date.now() } = {}) {
       const cols = toParams(fields);
       if (!Object.keys(cols).length) return this.getBook(id);
       cols.updated_at = now();
+      cols.rev = nextRev();
       const sets = Object.keys(cols).map((c) => `${c} = @${c}`).join(', ');
       const res = db.prepare(`UPDATE books SET ${sets} WHERE id = @id AND deleted_at IS NULL`).run(prefix({ ...cols, id }));
       return res.changes ? this.getBook(id) : null;
@@ -138,7 +156,7 @@ function openDb(file, { now = () => Date.now() } = {}) {
 
     deleteBook(id) {
       const t = now();
-      const res = db.prepare('UPDATE books SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL').run(t, t, id);
+      const res = db.prepare('UPDATE books SET deleted_at = ?, updated_at = ?, rev = ? WHERE id = ? AND deleted_at IS NULL').run(t, t, nextRev(), id);
       return res.changes > 0;
     },
 
@@ -166,4 +184,4 @@ function prefix(obj) {
   return Object.fromEntries(Object.entries(obj).map(([k, v]) => ['@' + k, v]));
 }
 
-module.exports = { openDb, STATUSES };
+module.exports = { openDb, STATUSES, prefix };

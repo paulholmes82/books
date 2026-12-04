@@ -2,14 +2,16 @@
 // app through Cloudflare Access. Stored encrypted on the phone only.
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { createApi, normaliseBaseUrl } from '../lib/api';
-import { SUGGESTED_URL, useSettings } from '../lib/settings';
-import { colors } from '../lib/theme';
+import { createApi, normaliseBaseUrl } from '../../lib/api';
+import { useData } from '../../lib/data';
+import { SUGGESTED_URL, useSettings } from '../../lib/settings';
+import { colors } from '../../lib/theme';
 
 type Check = { state: 'idle' | 'checking' | 'ok' | 'failed'; message?: string };
 
 export default function Settings() {
   const { config, save, loaded } = useSettings();
+  const { sync, syncNow } = useData();
   const [baseUrl, setBaseUrl] = useState(config.baseUrl);
   const [clientId, setClientId] = useState(config.clientId);
   const [clientSecret, setClientSecret] = useState(config.clientSecret);
@@ -32,7 +34,7 @@ export default function Settings() {
       const books = await api.listBooks();
       await save(draft);
       setBaseUrl(draft.baseUrl);
-      setCheck({ state: 'ok', message: `Connected and saved. ${books.length} book${books.length === 1 ? '' : 's'} in your library.` });
+      setCheck({ state: 'ok', message: `Connected and saved. ${books.length} book${books.length === 1 ? '' : 's'} on the server.` });
     } catch (e: any) {
       setCheck({ state: 'failed', message: e.message });
     }
@@ -64,6 +66,19 @@ export default function Settings() {
           <Text style={[styles.result, { color: check.state === 'ok' ? colors.success : colors.error }]}>{check.message}</Text>
         ) : null}
         <Text style={styles.note}>These are stored encrypted on this phone only.</Text>
+
+        <View style={styles.syncBox}>
+          <Text style={styles.label}>Sync</Text>
+          <Text style={styles.hint}>
+            {sync.kind === 'syncing' ? 'Syncing…'
+              : sync.kind === 'offline' ? `Not synced: ${sync.message}`
+              : sync.lastSyncedAt ? `Synced at ${new Date(sync.lastSyncedAt).toLocaleTimeString()}` : 'Not synced yet'}
+            {sync.pending ? ` · ${sync.pending} change${sync.pending === 1 ? '' : 's'} waiting` : ''}
+          </Text>
+          <Pressable style={styles.secondary} onPress={syncNow} disabled={sync.kind === 'syncing'}>
+            <Text style={styles.secondaryText}>Sync now</Text>
+          </Pressable>
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -94,4 +109,7 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.6 },
   result: { fontSize: 14 },
   note: { fontSize: 12, color: colors.muted, textAlign: 'center' },
+  syncBox: { gap: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, paddingTop: 18 },
+  secondary: { borderWidth: 1, borderColor: colors.accent, borderRadius: 8, paddingVertical: 10, alignItems: 'center', marginTop: 4 },
+  secondaryText: { color: colors.accent, fontWeight: '600' },
 });

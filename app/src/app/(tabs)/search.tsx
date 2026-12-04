@@ -1,20 +1,39 @@
-// Search: find a book by title or author and add it to Want to Read with one tap.
-import { useState } from 'react';
+// Search: find a book online (title or author) and add it to your library.
+// Adding works even if the connection drops afterwards: it's saved on the
+// phone and synced later.
+import { useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { BookRow } from '../components/BookRow';
-import { bookKey, type FoundBook } from '../lib/api';
-import { useSettings } from '../lib/settings';
-import { colors } from '../lib/theme';
-
-type AddState = 'adding' | 'added' | 'already' | 'failed';
+import { BookRow } from '../../components/BookRow';
+import { bookKey, type FoundBook } from '../../lib/api';
+import { useData } from '../../lib/data';
+import { useSettings } from '../../lib/settings';
+import { colors } from '../../lib/theme';
 
 export default function Search() {
   const { api, configured } = useSettings();
+  const { store, changed, version } = useData();
+  const router = useRouter();
   const [q, setQ] = useState('');
   const [results, setResults] = useState<FoundBook[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [added, setAdded] = useState<Record<string, AddState>>({});
+  // Which results are already in the library: result key → library book id.
+  const [inLibrary, setInLibrary] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!results) return;
+    let live = true;
+    (async () => {
+      const found: Record<string, string> = {};
+      for (const r of results) {
+        const copy = await store.findCopy(r);
+        if (copy) found[bookKey(r)] = copy.id;
+      }
+      if (live) setInLibrary(found);
+    })();
+    return () => { live = false; };
+  }, [results, store, version]);
 
   async function run() {
     const term = q.trim();
@@ -26,20 +45,17 @@ export default function Search() {
       setResults(await api.search(term));
     } catch (e: any) {
       setError(e.message);
-      setResults(null);
     } finally {
       setBusy(false);
     }
   }
 
   async function add(book: FoundBook) {
-    const key = bookKey(book);
-    setAdded((a) => ({ ...a, [key]: 'adding' }));
     try {
-      const r = await api.addBook(book, 'want_to_read');
-      setAdded((a) => ({ ...a, [key]: r.existed ? 'already' : 'added' }));
+      const { book: saved } = await store.addBook(book, 'want_to_read');
+      setInLibrary((m) => ({ ...m, [bookKey(book)]: saved.id }));
+      changed();
     } catch (e: any) {
-      setAdded((a) => ({ ...a, [key]: 'failed' }));
       setError(e.message);
     }
   }
@@ -47,17 +63,8 @@ export default function Search() {
   return (
     <View style={styles.screen}>
       <View style={styles.bar}>
-        <TextInput
-          style={styles.input}
-          value={q}
-          onChangeText={setQ}
-          onSubmitEditing={run}
-          placeholder="Title or author"
-          placeholderTextColor={colors.muted}
-          returnKeyType="search"
-          autoCorrect={false}
-          editable={configured}
-        />
+        <TextInput style={styles.input} value={q} onChangeText={setQ} onSubmitEditing={run} placeholder="Title or author"
+          placeholderTextColor={colors.muted} returnKeyType="search" autoCorrect={false} editable={configured} />
         <Pressable style={[styles.go, (!configured || busy) && styles.disabled]} onPress={run} disabled={!configured || busy}>
           <Text style={styles.goText}>Search</Text>
         </Pressable>
@@ -69,23 +76,25 @@ export default function Search() {
           data={results ?? []}
           keyExtractor={(b, i) => bookKey(b) + i}
           keyboardShouldPersistTaps="handled"
-          renderItem={({ item }) => <BookRow book={item} right={<AddButton state={added[bookKey(item)]} onPress={() => add(item)} />} />}
+          renderItem={({ item }) => {
+            const id = inLibrary[bookKey(item)];
+            return (
+              <Pressable disabled={!id} onPress={() => id && router.push(`/book/${id}`)}>
+                <BookRow book={item} right={id ? (
+                  <Text style={styles.done}>In library ›</Text>
+                ) : (
+                  <Pressable style={styles.add} onPress={() => add(item)} accessibilityLabel={`Add ${item.title} to Want to read`}>
+                    <Text style={styles.addText}>+ Want</Text>
+                  </Pressable>
+                )} />
+              </Pressable>
+            );
+          }}
           ItemSeparatorComponent={() => <View style={styles.sep} />}
           ListEmptyComponent={results ? <Text style={styles.hint}>No books found. Try fewer words, or the author's surname.</Text> : undefined}
         />
       )}
     </View>
-  );
-}
-
-function AddButton({ state, onPress }: { state?: AddState; onPress: () => void }) {
-  if (state === 'adding') return <ActivityIndicator color={colors.accent} />;
-  if (state === 'added') return <Text style={styles.done}>✓ Added</Text>;
-  if (state === 'already') return <Text style={styles.done}>In library</Text>;
-  return (
-    <Pressable style={styles.add} onPress={onPress} accessibilityLabel="Add to Want to read">
-      <Text style={styles.addText}>{state === 'failed' ? 'Retry' : '+ Want'}</Text>
-    </Pressable>
   );
 }
 

@@ -76,3 +76,19 @@ test('byIsbn returns null when nobody knows the book', async () => {
   const fetch = fakeFetch({ 'openlibrary.org': { docs: [] }, 'www.googleapis.com': {} });
   assert.equal(await createLookup({ fetch }).byIsbn('9780441013593'), null);
 });
+
+test('search drops summaries, study guides, box sets and repeats', () => {
+  const { tidy } = require('../src/lookup');
+  const b = (title, extra = {}) => ({ title, subtitle: null, authors: ['Andy Weir'], isbn13: null, olWorkKey: '/works/' + title, ...extra });
+  const results = [
+    b('Project Hail Mary'),
+    b('The Martian / Artemis / Project Hail Mary'),
+    b('SUMMARY and REVIEW : PROJECT HAIL MARY', { authors: ['Unique Summary'] }),
+    b('Project Hail Mary', { subtitle: 'A Study Guide' }),
+    b('The Expanse Books 1-3'),
+    b('Project Hail Mary'), // same work again
+    b('The Martian'),
+  ];
+  assert.deepEqual(tidy(results, 'project hail mary').map((x) => x.title), ['Project Hail Mary', 'The Martian']);
+  assert.equal(tidy(results, 'project hail mary summary').length, 5, 'clutter kept when asked for (repeats still removed)');
+});

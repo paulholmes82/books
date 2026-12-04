@@ -41,6 +41,31 @@ export interface Book extends FoundBook {
   deletedAt: number | null;
 }
 
+/** One reading of a book (a re-read is another one). Dates are YYYY-MM-DD. */
+export interface Read {
+  id: string;
+  bookId: string;
+  startedOn: string | null;
+  finishedOn: string | null;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+export interface SyncRequest {
+  since: number;
+  books: Book[];
+  reads: Read[];
+}
+
+export interface SyncResponse {
+  cursor: number;
+  books: Book[];
+  reads: Read[];
+  /** Phone book id → server book id, when the same book had been added twice. */
+  merged: Record<string, string>;
+}
+
 export interface ServerConfig {
   baseUrl: string;
   clientId: string;
@@ -68,6 +93,11 @@ export function normaliseBaseUrl(raw: string): string {
   return s;
 }
 
+/** Accepts "CF-Access-Client-Id: abc.access" as well as just "abc.access". */
+export function cleanTokenPart(raw: string): string {
+  return raw.trim().replace(/^CF-Access-Client-(Id|Secret)\s*:\s*/i, '').trim();
+}
+
 type FetchFn = typeof fetch;
 
 export function createApi(config: ServerConfig, fetchFn: FetchFn = fetch, timeoutMs = 15000) {
@@ -77,9 +107,11 @@ export function createApi(config: ServerConfig, fetchFn: FetchFn = fetch, timeou
     if (!base) throw new ApiError(0, 'Set the server address in Settings first.');
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (config.clientId && config.clientSecret) {
-      headers['CF-Access-Client-Id'] = config.clientId;
-      headers['CF-Access-Client-Secret'] = config.clientSecret;
+    const clientId = cleanTokenPart(config.clientId);
+    const clientSecret = cleanTokenPart(config.clientSecret);
+    if (clientId && clientSecret) {
+      headers['CF-Access-Client-Id'] = clientId;
+      headers['CF-Access-Client-Secret'] = clientSecret;
     }
 
     const controller = new AbortController();
@@ -133,6 +165,7 @@ export function createApi(config: ServerConfig, fetchFn: FetchFn = fetch, timeou
         throw e;
       }
     },
+    sync: (body: SyncRequest) => request<SyncResponse>('POST', '/api/sync', body),
     updateBook: (id: string, fields: Partial<Pick<Book, 'status' | 'rating' | 'notes' | 'tags'>>) =>
       request<{ book: Book }>('PATCH', `/api/books/${id}`, fields).then((r) => r.book),
   };
