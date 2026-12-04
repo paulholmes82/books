@@ -1,0 +1,97 @@
+# Builds the Reads Android app on GitHub's machines (the Mac Mini doesn't have
+# the memory to spare) and publishes the APK as a GitHub Release.
+#
+# Runs when app/ changes on main, or by hand (Actions tab → Android app → Run workflow).
+# Needs three repository secrets (Settings → Secrets and variables → Actions):
+#   READS_KEYSTORE_BASE64    the release keystore (.jks), base64-encoded
+#   READS_KEYSTORE_PASSWORD  its password
+#   READS_KEY_PASSWORD       the key's password
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', 'src/**', 'test/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write # to publish the release
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Server tests
+        run: npm test
+
+      - name: Install app packages
+        working-directory: app
+        run: npm ci --no-audit --no-fund
+
+      - name: App tests and typecheck
+        working-directory: app
+        run: |
+          npm test
+          npx tsc --noEmit
+
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.READS_KEYSTORE_BASE64 }}
+          STORE_PW: ${{ secrets.READS_KEYSTORE_PASSWORD }}
+          KEY_PW: ${{ secrets.READS_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::The READS_KEYSTORE_BASE64 secret is missing"; exit 1; fi
+          mkdir -p ~/.gradle
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/reads-release.jks"
+          {
+            echo "READS_KEYSTORE=$RUNNER_TEMP/reads-release.jks"
+            echo "READS_KEYSTORE_PASSWORD=$STORE_PW"
+            echo "READS_KEY_ALIAS=reads"
+            echo "READS_KEY_PASSWORD=$KEY_PW"
+          } >> ~/.gradle/gradle.properties
+
+      - name: Generate the Android project
+        working-directory: app
+        run: CI=1 npx expo prebuild --platform android --clean --no-install
+
+      - name: Build the APK
+        working-directory: app/android
+        run: ./gradlew assembleRelease --console=plain
+
+      - name: Check it's signed with the release key
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs app/android/app/build/outputs/apk/release/app-release.apk | tee certs.txt
+          grep -q 'CN=Reads' certs.txt || { echo "::error::APK is not signed with the Reads release key"; exit 1; }
+
+      - name: Publish a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./app/app.json').expo.version")
+          TAG="app-v${VERSION}-${GITHUB_RUN_NUMBER}"
+          cp app/android/app/build/outputs/apk/release/app-release.apk "reads-${VERSION}.apk"
+          gh release create "$TAG" "reads-${VERSION}.apk" \
+            --title "Reads ${VERSION} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Built from ${GITHUB_SHA::7}: $(git log -1 --format=%s)" \
+            --target "$GITHUB_SHA"
