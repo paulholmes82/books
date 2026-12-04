@@ -1,0 +1,146 @@
+// Talks to the Reads server. Plain TypeScript with no React Native imports,
+// so it can be tested with Node (see test/api.test.ts).
+//
+// Through the internet (https://reads.paulholmes.xyz) every request carries the
+// Cloudflare Access service token headers; on home Wi-Fi (http://192.168.x.x:8430)
+// they are simply ignored by the server.
+
+export type Status = 'want_to_read' | 'reading' | 'read' | 'abandoned';
+
+export const STATUS_LABELS: Record<Status, string> = {
+  want_to_read: 'Want to read',
+  reading: 'Reading',
+  read: 'Read',
+  abandoned: 'Abandoned',
+};
+
+/** A book as the search/ISBN endpoints return it (not yet in the library). */
+export interface FoundBook {
+  title: string;
+  subtitle: string | null;
+  authors: string[];
+  year: number | null;
+  isbn13: string | null;
+  pages: number | null;
+  subjects: string[];
+  coverUrl: string | null;
+  olWorkKey: string | null;
+  googleId: string | null;
+  source?: string;
+}
+
+/** A book in your library. */
+export interface Book extends FoundBook {
+  id: string;
+  status: Status;
+  rating: number | null;
+  notes: string | null;
+  tags: string[];
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+export interface ServerConfig {
+  baseUrl: string;
+  clientId: string;
+  clientSecret: string;
+}
+
+export class ApiError extends Error {
+  status: number;
+  body: any;
+  constructor(status: number, message: string, body?: any) {
+    super(message);
+    this.status = status;
+    this.body = body;
+  }
+}
+
+/** "reads.paulholmes.xyz/" → "https://reads.paulholmes.xyz". Local IPs default to http. */
+export function normaliseBaseUrl(raw: string): string {
+  let s = raw.trim().replace(/\/+$/, '');
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) {
+    const local = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(s);
+    s = (local ? 'http://' : 'https://') + s;
+  }
+  return s;
+}
+
+type FetchFn = typeof fetch;
+
+export function createApi(config: ServerConfig, fetchFn: FetchFn = fetch, timeoutMs = 15000) {
+  const base = normaliseBaseUrl(config.baseUrl);
+
+  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+    if (!base) throw new ApiError(0, 'Set the server address in Settings first.');
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (config.clientId && config.clientSecret) {
+      headers['CF-Access-Client-Id'] = config.clientId;
+      headers['CF-Access-Client-Secret'] = config.clientSecret;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let res: Response;
+    try {
+      res = await fetchFn(base + path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch (e: any) {
+      const why = e?.name === 'AbortError' ? 'timed out' : 'could not connect';
+      throw new ApiError(0, `Server ${why}. Check your connection and the address in Settings.`);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    // When Cloudflare Access rejects the token it answers with its login page
+    // (HTML, often after a redirect), not with our JSON.
+    const type = res.headers.get('content-type') || '';
+    if (!type.includes('application/json')) {
+      throw new ApiError(res.status === 200 ? 401 : res.status,
+        'Cloudflare did not accept the service token. Check the Client ID and Secret in Settings.');
+    }
+    const data = await res.json();
+    if (!res.ok) throw new ApiError(res.status, data?.error || `Server error ${res.status}`, data);
+    return data as T;
+  }
+
+  return {
+    health: () => request<{ ok: boolean }>('GET', '/api/health'),
+    search: (q: string) => request<{ results: FoundBook[] }>('GET', `/api/search?q=${encodeURIComponent(q)}`).then((r) => r.results),
+    byIsbn: (isbn: string) => request<{ book: FoundBook; inLibrary: Book | null }>('GET', `/api/isbn/${encodeURIComponent(isbn)}`),
+    listBooks: (opts: { status?: Status; sort?: string } = {}) => {
+      const qs = new URLSearchParams();
+      if (opts.status) qs.set('status', opts.status);
+      if (opts.sort) qs.set('sort', opts.sort);
+      const q = qs.toString();
+      return request<{ books: Book[] }>('GET', `/api/books${q ? '?' + q : ''}`).then((r) => r.books);
+    },
+    /** Adds a found book. If it's already in the library, returns that copy with existed=true. */
+    addBook: async (book: FoundBook, status: Status = 'want_to_read'): Promise<{ book: Book; existed: boolean }> => {
+      const { source, ...fields } = book;
+      try {
+        const r = await request<{ book: Book }>('POST', '/api/books', { ...fields, status });
+        return { book: r.book, existed: false };
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409 && e.body?.book) return { book: e.body.book, existed: true };
+        throw e;
+      }
+    },
+    updateBook: (id: string, fields: Partial<Pick<Book, 'status' | 'rating' | 'notes' | 'tags'>>) =>
+      request<{ book: Book }>('PATCH', `/api/books/${id}`, fields).then((r) => r.book),
+  };
+}
+
+export type Api = ReturnType<typeof createApi>;
+
+/** A stable key for matching search results to library books. */
+export function bookKey(b: Pick<FoundBook, 'isbn13' | 'olWorkKey' | 'title' | 'authors'>): string {
+  return b.olWorkKey || b.isbn13 || `${b.title}|${b.authors.join(',')}`.toLowerCase();
+}

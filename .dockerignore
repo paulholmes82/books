@@ -1,0 +1,5 @@
+app
+data
+.git
+.env
+node_modules
