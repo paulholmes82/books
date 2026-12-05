@@ -9,10 +9,16 @@
 //   PATCH  /api/books/:id              change status, rating, notes, tags...
 //   DELETE /api/books/:id
 //   POST   /api/sync                   the phone's two-way sync (see sync.js)
+//   GET    /api/prefs                  your genres, authors and notes for recommendations
+//   PUT    /api/prefs
+//   GET    /api/recs                   the latest recommendations (see recs.js)
+//   POST   /api/recs/refresh           ask Claude for a new batch ({ hint } optional)
+//   POST   /api/recs/:id/feedback      { kind: not_interested | already_read }
 const { validateBook } = require('./validate');
 const { viaTunnel, tokenFrom } = require('./access');
 const { STATUSES } = require('./db');
 const { createSync } = require('./sync');
+const { createRecs } = require('./recs');
 
 const MAX_BODY = 8 * 1024 * 1024; // a first sync can carry the whole library
 
@@ -48,9 +54,11 @@ async function upstream(fn) {
   }
 }
 
-function createApp({ db, lookup, verifyAccess = null, publicHost = '', log = console }) {
+function createApp({ db, lookup, recommend = null, verifyAccess = null, publicHost = '', log = console }) {
   // [method, pattern, handler]; :params become named groups.
   const sync = createSync(db);
+  const recs = createRecs({ db, lookup, recommend });
+  let refreshing = null; // one Claude call at a time
   const routes = [];
   const route = (method, pattern, handler) => {
     const re = new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$');
@@ -124,6 +132,33 @@ function createApp({ db, lookup, verifyAccess = null, publicHost = '', log = con
       if (e.status) throw new HttpError(e.status, e.message);
       throw e;
     }
+  });
+
+  // Errors from recs.js carry a status; turn them into HTTP errors.
+  const passStatus = async (fn) => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e.status) throw new HttpError(e.status, e.message);
+      throw e;
+    }
+  };
+
+  route('GET', '/api/prefs', () => [200, { prefs: recs.getPrefs() }]);
+
+  route('PUT', '/api/prefs', async ({ req }) => [200, { prefs: recs.setPrefs(await readJSON(req)) }]);
+
+  route('GET', '/api/recs', () => [200, { ...recs.list(), available: recs.available }]);
+
+  route('POST', '/api/recs/refresh', async ({ req }) => {
+    const body = await readJSON(req);
+    if (!refreshing) refreshing = passStatus(() => recs.refresh({ hint: body.hint })).finally(() => { refreshing = null; });
+    return [200, { ...(await refreshing), available: recs.available }];
+  });
+
+  route('POST', '/api/recs/:id/feedback', async ({ req, params }) => {
+    const body = await readJSON(req);
+    return [200, await passStatus(() => recs.feedback(params.id, body.kind))];
   });
 
   return async function handle(req, res) {

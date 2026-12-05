@@ -1,23 +1,47 @@
-// Three tabs along the bottom: Library, Search, Settings.
+// The Material 3 navigation bar: Library, Discover, Search, Settings.
 import { Tabs } from 'expo-router/tabs';
-import { Text, type ColorValue } from 'react-native';
-import { colors } from '../../lib/theme';
+import { BottomNavigation } from 'react-native-paper';
+import type { IconName } from '../../components/ui';
+import { useAppTheme } from '../../lib/theme';
 
-// Simple text icons for now; proper icons come with the polish milestone.
-const icon = (glyph: string) => ({ color }: { color: ColorValue }) => <Text style={{ color, fontSize: 20 }}>{glyph}</Text>;
+const TABS: Record<string, { title: string; label: string; icon: IconName; focused: IconName }> = {
+  index: { title: 'Library', label: 'Library', icon: 'bookshelf', focused: 'bookshelf' },
+  discover: { title: 'Discover', label: 'Discover', icon: 'star-four-points-outline', focused: 'star-four-points' },
+  search: { title: 'Add a book', label: 'Search', icon: 'magnify', focused: 'magnify' },
+  settings: { title: 'Settings', label: 'Settings', icon: 'cog-outline', focused: 'cog' },
+};
 
 export default function TabsLayout() {
+  const theme = useAppTheme();
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: colors.accent,
-        tabBarInactiveTintColor: colors.muted,
-        headerTitleStyle: { color: colors.text },
+        headerShadowVisible: false,
+        headerStyle: { backgroundColor: theme.colors.surface },
+        headerTintColor: theme.colors.onSurface,
+        headerTitleStyle: { fontSize: 22 },
       }}
+      tabBar={({ state, emitter, navigateToTab, insets }) => (
+        <BottomNavigation.Bar
+          navigationState={{
+            index: state.index,
+            routes: state.routes.map((r) => ({
+              key: r.key,
+              title: TABS[r.name]?.label ?? r.name,
+              focusedIcon: TABS[r.name]?.focused,
+              unfocusedIcon: TABS[r.name]?.icon,
+            })),
+          }}
+          safeAreaInsets={insets}
+          onTabPress={({ route, preventDefault }) => {
+            const event = emitter.emit({ type: 'tabPress', target: route.key, canPreventDefault: true });
+            if (event.defaultPrevented) preventDefault();
+            else if (state.routes[state.index]?.key !== route.key) navigateToTab(route.key);
+          }}
+        />
+      )}
     >
-      <Tabs.Screen name="index" options={{ title: 'Library', tabBarIcon: icon('📚') }} />
-      <Tabs.Screen name="search" options={{ title: 'Add a book', tabBarLabel: 'Search', tabBarIcon: icon('🔍') }} />
-      <Tabs.Screen name="settings" options={{ title: 'Settings', tabBarIcon: icon('⚙︎') }} />
+      {Object.entries(TABS).map(([name, t]) => <Tabs.Screen key={name} name={name} options={{ title: t.title }} />)}
     </Tabs>
   );
 }

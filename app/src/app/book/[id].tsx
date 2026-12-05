@@ -3,12 +3,14 @@
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { Chip, Section, StatusPicker, Stars } from '../../components/ui';
+import { Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Button, Chip, IconButton, Surface, Text, TextInput, TouchableRipple } from 'react-native-paper';
+import { Cover } from '../../components/Cover';
+import { EmptyState, Section, StatusPicker, Stars } from '../../components/ui';
 import type { Read, Status } from '../../lib/api';
 import { useData, useQuery } from '../../lib/data';
 import { localToday } from '../../lib/store';
-import { colors } from '../../lib/theme';
+import { useAppTheme } from '../../lib/theme';
 
 /** "2026-12-04" → "4 Dec 2026" */
 function prettyDate(d: string | null): string {
@@ -31,6 +33,7 @@ export default function BookPage() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { store, changed } = useData();
   const router = useRouter();
+  const { colors } = useAppTheme();
   const book = useQuery((s) => s.getBook(id), [id]);
   const reads = useQuery((s) => s.readsFor(id), [id]) ?? [];
   const allTags = useQuery((s) => s.allTags(), []) ?? [];
@@ -73,8 +76,8 @@ export default function BookPage() {
   if (book === undefined) return null;
   if (book === null) {
     return (
-      <View style={[styles.screen, styles.gone]}>
-        <Text style={styles.muted}>This book is no longer in your library.</Text>
+      <View style={{ flex: 1, justifyContent: 'center', backgroundColor: colors.background }}>
+        <EmptyState icon="book-remove-outline" title="This book is no longer in your library." />
       </View>
     );
   }
@@ -106,17 +109,18 @@ export default function BookPage() {
     save(() => store.updateRead(r.id, { [field]: d }));
   });
 
+  const muted = { color: colors.onSurfaceVariant };
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Stack.Screen options={{ title: book.title }} />
-      <ScrollView style={styles.screen} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <Stack.Screen options={{ title: '' }} />
+      <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.head}>
-          {book.coverUrl ? <Image source={{ uri: book.coverUrl.replace('-M.jpg', '-L.jpg') }} style={styles.cover} /> : <View style={[styles.cover, styles.noCover]} />}
+          <Cover url={book.coverUrl} title={book.title} width={112} large />
           <View style={styles.headText}>
-            <Text style={styles.title}>{book.title}</Text>
-            {book.subtitle ? <Text style={styles.subtitle}>{book.subtitle}</Text> : null}
-            <Text style={styles.authors}>{book.authors.join(', ')}</Text>
-            <Text style={styles.muted}>{[book.year, book.pages && `${book.pages} pages`].filter(Boolean).join(' · ')}</Text>
+            <Text variant="headlineSmall">{book.title}</Text>
+            {book.subtitle ? <Text variant="bodyMedium" style={muted}>{book.subtitle}</Text> : null}
+            <Text variant="titleMedium">{book.authors.join(', ')}</Text>
+            <Text variant="bodyMedium" style={muted}>{[book.year, book.pages && `${book.pages} pages`].filter(Boolean).join(' · ')}</Text>
           </View>
         </View>
 
@@ -129,73 +133,66 @@ export default function BookPage() {
         </Section>
 
         <Section title="Reading dates" right={
-          <Pressable onPress={() => save(() => store.addRead(id, localToday(), null))}><Text style={styles.link}>+ Add a reading</Text></Pressable>
+          <Button compact icon="plus" onPress={() => save(() => store.addRead(id, localToday(), null))}>Add a reading</Button>
         }>
-          {reads.length === 0 ? <Text style={styles.muted}>No dates yet. They're added when you mark the book Reading or Read.</Text> : null}
+          {reads.length === 0 ? <Text variant="bodyMedium" style={muted}>No dates yet. They're added when you mark the book Reading or Read.</Text> : null}
           {reads.map((r, i) => (
-            <View key={r.id} style={styles.readRow}>
-              <Text style={styles.readLabel}>{reads.length > 1 ? `Reading ${reads.length - i}` : 'Reading'}</Text>
-              <Pressable style={styles.dateBox} onPress={() => setReadDate(r, 'startedOn')}>
-                <Text style={styles.dateSmall}>Started</Text>
-                <Text style={styles.date}>{prettyDate(r.startedOn) || 'Set date'}</Text>
-              </Pressable>
-              <Pressable style={styles.dateBox} onPress={() => setReadDate(r, 'finishedOn')}>
-                <Text style={styles.dateSmall}>Finished</Text>
-                <Text style={styles.date}>{prettyDate(r.finishedOn) || 'Set date'}</Text>
-              </Pressable>
-              <Pressable onPress={() => confirmDeleteRead(r)} hitSlop={10} accessibilityLabel="Remove this reading">
-                <Text style={styles.muted}>✕</Text>
-              </Pressable>
-            </View>
+            <Surface key={r.id} mode="flat" elevation={1} style={styles.readCard}>
+              <Text variant="labelLarge" style={[styles.readLabel, muted]}>{reads.length > 1 ? `#${reads.length - i}` : ''}</Text>
+              <DateBox label="Started" value={prettyDate(r.startedOn)} onPress={() => setReadDate(r, 'startedOn')} />
+              <DateBox label="Finished" value={prettyDate(r.finishedOn)} onPress={() => setReadDate(r, 'finishedOn')} />
+              <IconButton icon="close" size={18} onPress={() => confirmDeleteRead(r)} accessibilityLabel="Remove this reading" />
+            </Surface>
           ))}
         </Section>
 
         <Section title="Tags">
-          <View style={styles.tags}>
-            {book.tags.map((t) => <Chip key={t} label={`#${t}`} on onRemove={() => save(() => store.updateBook(id, { tags: book.tags.filter((x) => x !== t) }))} />)}
-          </View>
-          <TextInput style={styles.input} value={tagDraft} onChangeText={setTagDraft} onSubmitEditing={() => addTag(tagDraft)}
-            placeholder="Add a tag, e.g. sci-fi" placeholderTextColor={colors.muted} autoCapitalize="none" autoCorrect={false}
-            returnKeyType="done" blurOnSubmit={false} />
+          {book.tags.length ? (
+            <View style={styles.tags}>
+              {book.tags.map((t) => (
+                <Chip key={t} icon="pound" onClose={() => save(() => store.updateBook(id, { tags: book.tags.filter((x) => x !== t) }))}
+                  closeIcon="close">{t}</Chip>
+              ))}
+            </View>
+          ) : null}
+          <TextInput mode="outlined" dense label="Add a tag" placeholder="e.g. sci-fi" value={tagDraft} onChangeText={setTagDraft}
+            onSubmitEditing={() => addTag(tagDraft)} autoCapitalize="none" autoCorrect={false} returnKeyType="done" submitBehavior="submit"
+            right={tagDraft.trim() ? <TextInput.Icon icon="plus" onPress={() => addTag(tagDraft)} /> : undefined} />
           {suggestions.length ? (
-            <View style={styles.tags}>{suggestions.map((t) => <Chip key={t} label={`+ ${t}`} onPress={() => addTag(t)} />)}</View>
+            <View style={styles.tags}>{suggestions.map((t) => <Chip key={t} mode="outlined" icon="plus" compact onPress={() => addTag(t)}>{t}</Chip>)}</View>
           ) : null}
         </Section>
 
         <Section title="Notes">
-          <TextInput style={[styles.input, styles.notes]} value={notes ?? ''} onChangeText={saveNotesSoon} onBlur={flushNotes}
-            placeholder="Your thoughts, favourite quotes…" placeholderTextColor={colors.muted} multiline textAlignVertical="top" />
+          <TextInput mode="outlined" value={notes ?? ''} onChangeText={saveNotesSoon} onBlur={flushNotes}
+            placeholder="Your thoughts, favourite quotes…" multiline style={styles.notes} />
         </Section>
 
-        <Pressable onPress={confirmDelete} style={styles.delete}>
-          <Text style={styles.deleteText}>Remove from library</Text>
-        </Pressable>
+        <Button icon="delete-outline" textColor={colors.error} onPress={confirmDelete}>Remove from library</Button>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
+function DateBox({ label, value, onPress }: { label: string; value: string; onPress: () => void }) {
+  const { colors } = useAppTheme();
+  return (
+    <TouchableRipple onPress={onPress} style={styles.dateBox} borderless accessibilityLabel={`${label}: ${value || 'not set'}`}>
+      <View>
+        <Text variant="labelSmall" style={{ color: colors.onSurfaceVariant }}>{label}</Text>
+        <Text variant="bodyLarge" style={!value ? { color: colors.primary } : undefined}>{value || 'Set date'}</Text>
+      </View>
+    </TouchableRipple>
+  );
+}
+
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  content: { padding: 16, gap: 24, paddingBottom: 48 },
-  gone: { alignItems: 'center', justifyContent: 'center' },
+  content: { padding: 16, gap: 28, paddingBottom: 48 },
   head: { flexDirection: 'row', gap: 16 },
-  cover: { width: 96, height: 144, borderRadius: 6, backgroundColor: colors.surface },
-  noCover: { borderWidth: 1, borderColor: colors.border },
   headText: { flex: 1, gap: 4 },
-  title: { fontSize: 22, fontWeight: '700', color: colors.text },
-  subtitle: { fontSize: 15, color: colors.muted },
-  authors: { fontSize: 16, color: colors.text },
-  muted: { color: colors.muted },
-  link: { color: colors.accent, fontWeight: '600' },
-  readRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  readLabel: { width: 72, color: colors.muted, fontSize: 13 },
-  dateBox: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 10 },
-  dateSmall: { fontSize: 11, color: colors.muted },
-  date: { fontSize: 15, color: colors.text },
+  readCard: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, paddingLeft: 12 },
+  readLabel: { width: 24 },
+  dateBox: { flex: 1, paddingVertical: 8, paddingHorizontal: 8, borderRadius: 8 },
   tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15, color: colors.text },
   notes: { minHeight: 120 },
-  delete: { alignItems: 'center', paddingVertical: 12 },
-  deleteText: { color: colors.error, fontWeight: '600' },
 });

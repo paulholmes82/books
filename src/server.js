@@ -4,6 +4,7 @@ const { openDb } = require('./db');
 const { createLookup } = require('./lookup');
 const { createApp } = require('./app');
 const { createVerifier } = require('./access');
+const { createRecommender } = require('./claude');
 
 const PORT = Number(process.env.PORT || 8430);
 const DB_PATH = process.env.DB_PATH || '/app/data/books.db';
@@ -19,12 +20,13 @@ const db = openDb(DB_PATH);
 const app = createApp({
   db,
   lookup: createLookup({ googleKey: process.env.GOOGLE_BOOKS_API_KEY || '' }),
+  recommend: createRecommender({ apiKey: process.env.ANTHROPIC_API_KEY || '' }),
   verifyAccess: ACCESS_TEAM_DOMAIN && ACCESS_AUD ? createVerifier({ teamDomain: ACCESS_TEAM_DOMAIN, aud: ACCESS_AUD }) : null,
   publicHost: PUBLIC_HOST.toLowerCase(),
 });
 
 const server = http.createServer(app);
-server.listen(PORT, () => console.log(`reads server on :${PORT} (db ${DB_PATH})`));
+server.listen(PORT, () => console.log(`reads server on :${PORT} (db ${DB_PATH}; recommendations ${process.env.ANTHROPIC_API_KEY ? 'on' : 'off: no ANTHROPIC_API_KEY'})`));
 
 function shutdown() {
   server.close(() => { db.close(); process.exit(0); });

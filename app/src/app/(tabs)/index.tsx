@@ -1,15 +1,20 @@
-// Library: your books from the phone's own database (works offline).
-// Filter by status or tag, search, sort; tap a book to open its page.
+// Library: your books from the phone's own database (works offline), as a
+// cover grid or a list. Filter by status or tag, search, sort; tap a book to
+// open its page, or scan a barcode to add one.
 import { useRouter } from 'expo-router';
+import { Tabs } from 'expo-router/tabs';
 import { useState } from 'react';
-import { FlatList, Modal, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Button, Chip, FAB, Icon, IconButton, Menu, Searchbar, Text, TouchableRipple } from 'react-native-paper';
 import { BookRow } from '../../components/BookRow';
-import { Chip, STATUSES, SyncBanner } from '../../components/ui';
+import { Cover } from '../../components/Cover';
+import { EmptyState, STATUS_ICONS, STATUSES, SyncBanner } from '../../components/ui';
 import { STATUS_LABELS, type Status } from '../../lib/api';
 import { useData, useQuery } from '../../lib/data';
+import { usePhonePref } from '../../lib/prefs';
 import { useSettings } from '../../lib/settings';
-import type { Sort } from '../../lib/store';
-import { colors } from '../../lib/theme';
+import type { BookListItem, Sort } from '../../lib/store';
+import { useAppTheme } from '../../lib/theme';
 
 const SORTS: { key: Sort; label: string }[] = [
   { key: 'updated', label: 'Recently changed' },
@@ -20,115 +25,154 @@ const SORTS: { key: Sort; label: string }[] = [
   { key: 'rating', label: 'Rating' },
 ];
 
+const GRID_GAP = 12;
+const GRID_PAD = 16;
+
 export default function Library() {
   const { configured } = useSettings();
   const { sync, syncNow } = useData();
+  const { colors } = useAppTheme();
   const router = useRouter();
+  const { width } = useWindowDimensions();
   const [status, setStatus] = useState<Status | undefined>();
   const [tag, setTag] = useState<string | undefined>();
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<Sort>('updated');
   const [sortOpen, setSortOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [view, setView] = usePhonePref<'grid' | 'list'>('library-view', 'grid');
 
   const books = useQuery((s) => s.listBooks({ status, tag, query, sort }), [status, tag, query, sort]);
   const tags = useQuery((s) => s.allTags(), []) ?? [];
   const total = useQuery((s) => s.listBooks(), [])?.length ?? 0;
 
+  const header = (
+    <Tabs.Screen options={{
+      headerRight: () => (
+        <View style={styles.actions}>
+          <Menu visible={sortOpen} onDismiss={() => setSortOpen(false)}
+            anchor={<IconButton icon="sort" onPress={() => setSortOpen(true)} accessibilityLabel="Sort" />}>
+            {SORTS.map((s) => (
+              <Menu.Item key={s.key} title={s.label} leadingIcon={s.key === sort ? 'check' : undefined}
+                onPress={() => { setSort(s.key); setSortOpen(false); }} />
+            ))}
+          </Menu>
+          <IconButton icon={view === 'grid' ? 'view-list-outline' : 'view-grid-outline'} onPress={() => setView(view === 'grid' ? 'list' : 'grid')}
+            accessibilityLabel={view === 'grid' ? 'Show as a list' : 'Show as a grid'} />
+        </View>
+      ),
+    }} />
+  );
+
   if (!configured && total === 0) {
     return (
-      <View style={[styles.screen, styles.centered]}>
-        <Text style={styles.empty}>Welcome to Reads.</Text>
-        <Text style={styles.hint}>First, connect to your server.</Text>
-        <Pressable style={styles.button} onPress={() => router.navigate('/settings')}>
-          <Text style={styles.buttonText}>Open Settings</Text>
-        </Pressable>
+      <View style={[styles.screen, { backgroundColor: colors.background, justifyContent: 'center' }]}>
+        {header}
+        <EmptyState icon="bookshelf" title="Welcome to Reads" hint="First, connect to your server.">
+          <Button mode="contained" style={{ marginTop: 12 }} onPress={() => router.navigate('/settings')}>Open Settings</Button>
+        </EmptyState>
       </View>
     );
   }
 
   const filtered = !!(status || tag || query.trim());
+  const cell = Math.floor((width - GRID_PAD * 2 - GRID_GAP * 2) / 3);
+  const open = (b: BookListItem) => router.push(`/book/${b.id}`);
+
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      {header}
       <SyncBanner sync={sync} onPress={syncNow} />
-      <View style={styles.top}>
-        <TextInput style={styles.search} value={query} onChangeText={setQuery} placeholder="Search your library"
-          placeholderTextColor={colors.muted} autoCorrect={false} clearButtonMode="while-editing" returnKeyType="search" />
-        <Pressable onPress={() => setSortOpen(true)} style={styles.sortButton} accessibilityLabel="Sort">
-          <Text style={styles.sortText}>⇅ {SORTS.find((s) => s.key === sort)?.label}</Text>
-        </Pressable>
-      </View>
+      <Searchbar value={query} onChangeText={setQuery} placeholder="Search your library" style={styles.search}
+        autoCorrect={false} returnKeyType="search" />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} style={styles.chipBar}>
-        <Chip label="All" on={!status} onPress={() => setStatus(undefined)} />
-        {STATUSES.map((s) => <Chip key={s} label={STATUS_LABELS[s]} on={status === s} onPress={() => setStatus(status === s ? undefined : s)} />)}
+        {STATUSES.map((s) => (
+          <Chip key={s} mode="outlined" selected={status === s} showSelectedOverlay icon={STATUS_ICONS[s]}
+            onPress={() => setStatus(status === s ? undefined : s)}>{STATUS_LABELS[s]}</Chip>
+        ))}
+        {tags.map((t) => (
+          <Chip key={t} mode="outlined" selected={tag === t} showSelectedOverlay icon="pound"
+            onPress={() => setTag(tag === t ? undefined : t)}>{t}</Chip>
+        ))}
       </ScrollView>
-      {tags.length ? (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} style={styles.chipBar}>
-          {tags.map((t) => <Chip key={t} label={`#${t}`} on={tag === t} onPress={() => setTag(tag === t ? undefined : t)} />)}
-        </ScrollView>
-      ) : null}
 
       <FlatList
+        key={view}
         data={books ?? []}
         keyExtractor={(b) => b.id}
-        renderItem={({ item }) => (
-          <Pressable onPress={() => router.push(`/book/${item.id}`)} android_ripple={{ color: colors.surface }}>
-            <BookRow book={item} extra={
-              <Text style={styles.status}>
-                {STATUS_LABELS[item.status]}
-                {item.rating ? ` · ${'★'.repeat(item.rating)}` : ''}
-                {item.lastFinishedOn && item.status === 'read' ? ` · ${item.lastFinishedOn}` : ''}
-              </Text>
-            } />
-          </Pressable>
+        numColumns={view === 'grid' ? 3 : 1}
+        columnWrapperStyle={view === 'grid' ? { gap: GRID_GAP, paddingHorizontal: GRID_PAD } : undefined}
+        contentContainerStyle={{ paddingBottom: 96, gap: view === 'grid' ? 16 : 0, paddingTop: 4 }}
+        renderItem={({ item }) => view === 'grid' ? (
+          <GridCell book={item} width={cell} onPress={() => open(item)} />
+        ) : (
+          <BookRow book={item} onPress={() => open(item)} extra={<StatusLine book={item} />} />
         )}
-        ItemSeparatorComponent={() => <View style={styles.sep} />}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await syncNow(); setRefreshing(false); }} />}
+        refreshControl={<RefreshControl refreshing={refreshing} colors={[colors.primary]} progressBackgroundColor={colors.elevation.level3}
+          onRefresh={async () => { setRefreshing(true); await syncNow(); setRefreshing(false); }} />}
         ListEmptyComponent={books ? (
-          <View style={styles.emptyBox}>
-            <Text style={styles.empty}>{filtered ? 'No matching books.' : 'No books yet.'}</Text>
-            <Text style={styles.hint}>{filtered ? 'Try another filter or search.' : 'Use the Search tab to add one.'}</Text>
-          </View>
+          <EmptyState icon={filtered ? 'filter-remove-outline' : 'book-plus-outline'}
+            title={filtered ? 'No matching books' : 'No books yet'}
+            hint={filtered ? 'Try another filter or search.' : 'Search for a book, or scan its barcode.'} />
         ) : undefined}
-        ListFooterComponent={books?.length ? <Text style={styles.count}>{books.length} of {total} book{total === 1 ? '' : 's'}</Text> : undefined}
+        ListFooterComponent={books?.length ? (
+          <Text variant="labelMedium" style={[styles.count, { color: colors.onSurfaceVariant }]}>
+            {books.length === total ? `${total} book${total === 1 ? '' : 's'}` : `${books.length} of ${total} books`}
+          </Text>
+        ) : undefined}
       />
 
-      <Modal visible={sortOpen} transparent animationType="fade" onRequestClose={() => setSortOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setSortOpen(false)}>
-          <View style={styles.sheet}>
-            <Text style={styles.sheetTitle}>Sort by</Text>
-            {SORTS.map((s) => (
-              <Pressable key={s.key} style={styles.sheetRow} onPress={() => { setSort(s.key); setSortOpen(false); }}>
-                <Text style={[styles.sheetText, s.key === sort && { color: colors.accent, fontWeight: '700' }]}>{s.key === sort ? '✓ ' : ''}{s.label}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </Pressable>
-      </Modal>
+      <FAB icon="barcode-scan" label="Scan" style={styles.fab} onPress={() => router.push('/scan')} />
     </View>
   );
 }
 
+function StatusLine({ book }: { book: BookListItem }) {
+  const { colors } = useAppTheme();
+  return (
+    <View style={styles.statusLine}>
+      <Icon source={STATUS_ICONS[book.status]} size={14} color={colors.primary} />
+      <Text variant="labelMedium" style={{ color: colors.primary }}>
+        {STATUS_LABELS[book.status]}
+        {book.rating ? ` · ${'★'.repeat(book.rating)}` : ''}
+        {book.lastFinishedOn && book.status === 'read' ? ` · ${book.lastFinishedOn}` : ''}
+      </Text>
+    </View>
+  );
+}
+
+function GridCell({ book, width, onPress }: { book: BookListItem; width: number; onPress: () => void }) {
+  const { colors } = useAppTheme();
+  return (
+    <TouchableRipple onPress={onPress} borderless style={{ width, borderRadius: 8 }} accessibilityLabel={book.title}>
+      <View style={{ gap: 6 }}>
+        <View>
+          <Cover url={book.coverUrl} title={book.title} width={width} />
+          {book.status !== 'read' ? (
+            <View style={[styles.badge, { backgroundColor: colors.primaryContainer }]}>
+              <Icon source={STATUS_ICONS[book.status]} size={14} color={colors.onPrimaryContainer} />
+            </View>
+          ) : null}
+        </View>
+        <Text variant="labelLarge" numberOfLines={2}>{book.title}</Text>
+        {book.rating ? (
+          <Text variant="labelSmall" style={{ color: colors.primary }}>{'★'.repeat(book.rating)}</Text>
+        ) : (
+          <Text variant="labelSmall" numberOfLines={1} style={{ color: colors.onSurfaceVariant }}>{book.authors[0] ?? ''}</Text>
+        )}
+      </View>
+    </TouchableRipple>
+  );
+}
+
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  centered: { alignItems: 'center', justifyContent: 'center', padding: 24, gap: 8 },
-  top: { flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 12, alignItems: 'center' },
-  search: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8, fontSize: 15, color: colors.text },
-  sortButton: { paddingVertical: 8, paddingHorizontal: 4 },
-  sortText: { color: colors.accent, fontWeight: '600', fontSize: 13 },
+  screen: { flex: 1 },
+  actions: { flexDirection: 'row' },
+  search: { marginHorizontal: 16, marginTop: 8 },
   chipBar: { flexGrow: 0 },
-  chips: { gap: 8, paddingHorizontal: 12, paddingTop: 10 },
-  status: { fontSize: 12, color: colors.accent, marginTop: 2 },
-  sep: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 76 },
-  emptyBox: { alignItems: 'center', marginTop: 60, gap: 6 },
-  empty: { fontSize: 17, fontWeight: '600', color: colors.text },
-  hint: { color: colors.muted },
-  count: { textAlign: 'center', color: colors.muted, fontSize: 12, padding: 16 },
-  button: { marginTop: 12, backgroundColor: colors.accent, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 8 },
-  buttonText: { color: colors.accentText, fontWeight: '600' },
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.3)', justifyContent: 'flex-end' },
-  sheet: { backgroundColor: colors.background, paddingVertical: 12, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
-  sheetTitle: { fontWeight: '700', color: colors.muted, paddingHorizontal: 20, paddingVertical: 8 },
-  sheetRow: { paddingHorizontal: 20, paddingVertical: 14 },
-  sheetText: { fontSize: 16, color: colors.text },
+  chips: { gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
+  statusLine: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  badge: { position: 'absolute', top: 6, right: 6, borderRadius: 12, padding: 4 },
+  count: { textAlign: 'center', padding: 16 },
+  fab: { position: 'absolute', right: 16, bottom: 16 },
 });

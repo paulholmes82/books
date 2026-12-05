@@ -1,18 +1,21 @@
-// Search: find a book online (title or author) and add it to your library.
-// Adding works even if the connection drops afterwards: it's saved on the
-// phone and synced later.
+// Search: find a book online (title or author) and add it to your library, or
+// scan its barcode. Adding works even if the connection drops afterwards: it's
+// saved on the phone and synced later.
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, FlatList, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { FlatList, Keyboard, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Button, FAB, HelperText, Searchbar } from 'react-native-paper';
 import { BookRow } from '../../components/BookRow';
+import { EmptyState } from '../../components/ui';
 import { bookKey, type FoundBook } from '../../lib/api';
 import { useData } from '../../lib/data';
 import { useSettings } from '../../lib/settings';
-import { colors } from '../../lib/theme';
+import { useAppTheme } from '../../lib/theme';
 
 export default function Search() {
   const { api, configured } = useSettings();
   const { store, changed, version } = useData();
+  const { colors } = useAppTheme();
   const router = useRouter();
   const [q, setQ] = useState('');
   const [results, setResults] = useState<FoundBook[] | null>(null);
@@ -61,54 +64,43 @@ export default function Search() {
   }
 
   return (
-    <View style={styles.screen}>
-      <View style={styles.bar}>
-        <TextInput style={styles.input} value={q} onChangeText={setQ} onSubmitEditing={run} placeholder="Title or author"
-          placeholderTextColor={colors.muted} returnKeyType="search" autoCorrect={false} editable={configured} />
-        <Pressable style={[styles.go, (!configured || busy) && styles.disabled]} onPress={run} disabled={!configured || busy}>
-          <Text style={styles.goText}>Search</Text>
-        </Pressable>
-      </View>
-      {!configured ? <Text style={styles.hint}>Connect to your server in Settings first.</Text> : null}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
-      {busy ? <ActivityIndicator style={{ marginTop: 24 }} color={colors.accent} /> : (
+    <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      <Searchbar value={q} onChangeText={setQ} onSubmitEditing={run} onIconPress={run} placeholder="Title or author"
+        style={styles.search} returnKeyType="search" autoCorrect={false} editable={configured} />
+      {!configured ? <HelperText type="info" style={styles.helper}>Connect to your server in Settings first.</HelperText> : null}
+      {error ? <HelperText type="error" style={styles.helper}>{error}</HelperText> : null}
+      {busy ? <ActivityIndicator style={{ marginTop: 32 }} /> : (
         <FlatList
           data={results ?? []}
           keyExtractor={(b, i) => bookKey(b) + i}
           keyboardShouldPersistTaps="handled"
+          contentContainerStyle={{ paddingBottom: 96 }}
           renderItem={({ item }) => {
             const id = inLibrary[bookKey(item)];
             return (
-              <Pressable disabled={!id} onPress={() => id && router.push(`/book/${id}`)}>
-                <BookRow book={item} right={id ? (
-                  <Text style={styles.done}>In library ›</Text>
-                ) : (
-                  <Pressable style={styles.add} onPress={() => add(item)} accessibilityLabel={`Add ${item.title} to Want to read`}>
-                    <Text style={styles.addText}>+ Want</Text>
-                  </Pressable>
-                )} />
-              </Pressable>
+              <BookRow book={item} onPress={id ? () => router.push(`/book/${id}`) : undefined} right={id ? (
+                <Button compact icon="check" textColor={colors.success} onPress={() => router.push(`/book/${id}`)}>In library</Button>
+              ) : (
+                <Button compact mode="contained-tonal" icon="bookmark-plus-outline" onPress={() => add(item)}
+                  accessibilityLabel={`Add ${item.title} to Want to read`}>Want</Button>
+              )} />
             );
           }}
-          ItemSeparatorComponent={() => <View style={styles.sep} />}
-          ListEmptyComponent={results ? <Text style={styles.hint}>No books found. Try fewer words, or the author's surname.</Text> : undefined}
+          ListEmptyComponent={results ? (
+            <EmptyState icon="book-search-outline" title="No books found" hint="Try fewer words, or the author's surname." />
+          ) : (
+            <EmptyState icon="magnify" title="Find a book" hint="Search by title or author, or scan the barcode on the back." />
+          )}
         />
       )}
+      <FAB icon="barcode-scan" label="Scan" style={styles.fab} onPress={() => router.push('/scan')} disabled={!configured} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.background },
-  bar: { flexDirection: 'row', gap: 8, padding: 12 },
-  input: { flex: 1, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, color: colors.text },
-  go: { backgroundColor: colors.accent, borderRadius: 8, paddingHorizontal: 16, justifyContent: 'center' },
-  goText: { color: colors.accentText, fontWeight: '600' },
-  disabled: { opacity: 0.5 },
-  add: { borderWidth: 1, borderColor: colors.accent, borderRadius: 16, paddingHorizontal: 10, paddingVertical: 5 },
-  addText: { color: colors.accent, fontWeight: '600', fontSize: 13 },
-  done: { color: colors.success, fontWeight: '600', fontSize: 13 },
-  sep: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginLeft: 76 },
-  hint: { color: colors.muted, padding: 16, textAlign: 'center' },
-  error: { color: colors.error, paddingHorizontal: 16, paddingBottom: 8 },
+  screen: { flex: 1 },
+  search: { margin: 16, marginBottom: 8 },
+  helper: { paddingHorizontal: 16 },
+  fab: { position: 'absolute', right: 16, bottom: 16 },
 });

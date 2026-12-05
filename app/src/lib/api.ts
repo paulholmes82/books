@@ -66,6 +66,25 @@ export interface SyncResponse {
   merged: Record<string, string>;
 }
 
+export interface Prefs {
+  genres: string[];
+  authors: string[];
+  notes: string;
+}
+
+export interface Rec {
+  id: string;
+  book: FoundBook;
+  reason: string;
+}
+
+export interface RecsResponse {
+  recs: Rec[];
+  generatedAt: number | null;
+  /** false when the server has no Claude API key */
+  available: boolean;
+}
+
 export interface ServerConfig {
   baseUrl: string;
   clientId: string;
@@ -103,7 +122,7 @@ type FetchFn = typeof fetch;
 export function createApi(config: ServerConfig, fetchFn: FetchFn = fetch, timeoutMs = 15000) {
   const base = normaliseBaseUrl(config.baseUrl);
 
-  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async function request<T>(method: string, path: string, body?: unknown, timeout = timeoutMs): Promise<T> {
     if (!base) throw new ApiError(0, 'Set the server address in Settings first.');
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -115,7 +134,7 @@ export function createApi(config: ServerConfig, fetchFn: FetchFn = fetch, timeou
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeout);
     let res: Response;
     try {
       res = await fetchFn(base + path, {
@@ -166,6 +185,13 @@ export function createApi(config: ServerConfig, fetchFn: FetchFn = fetch, timeou
       }
     },
     sync: (body: SyncRequest) => request<SyncResponse>('POST', '/api/sync', body),
+    getPrefs: () => request<{ prefs: Prefs }>('GET', '/api/prefs').then((r) => r.prefs),
+    setPrefs: (prefs: Prefs) => request<{ prefs: Prefs }>('PUT', '/api/prefs', prefs).then((r) => r.prefs),
+    recs: () => request<RecsResponse>('GET', '/api/recs'),
+    /** Claude takes a while to think: allow up to 100 s (Cloudflare's own limit). */
+    refreshRecs: (hint?: string) => request<RecsResponse>('POST', '/api/recs/refresh', { hint }, 100_000),
+    recFeedback: (id: string, kind: 'not_interested' | 'already_read') =>
+      request<{ ok: boolean }>('POST', `/api/recs/${encodeURIComponent(id)}/feedback`, { kind }),
     updateBook: (id: string, fields: Partial<Pick<Book, 'status' | 'rating' | 'notes' | 'tags'>>) =>
       request<{ book: Book }>('PATCH', `/api/books/${id}`, fields).then((r) => r.book),
   };

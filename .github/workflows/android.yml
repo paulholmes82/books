@@ -11,7 +11,7 @@ name: Android app
 on:
   push:
     branches: [main]
-    paths: ['app/**', 'src/**', 'test/**', '.github/workflows/android.yml']
+    paths: ['app/**', 'src/**', 'test/**', 'package*.json', '.github/workflows/android.yml']
   workflow_dispatch:
 
 permissions:
@@ -32,7 +32,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
 
       - uses: actions/setup-java@v4
         with:
@@ -42,7 +44,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Server tests
-        run: npm test
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
 
       - name: Install app packages
         working-directory: app

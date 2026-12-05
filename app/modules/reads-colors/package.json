@@ -1,0 +1,7 @@
+{
+  "name": "reads-colors",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Reads the phone's Material You (wallpaper) colour palette on Android 12+",
+  "main": "index.ts"
+}

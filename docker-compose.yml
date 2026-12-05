@@ -11,6 +11,7 @@ services:
       - ACCESS_TEAM_DOMAIN=${ACCESS_TEAM_DOMAIN:-}
       - ACCESS_AUD=${ACCESS_AUD:-}
       - GOOGLE_BOOKS_API_KEY=${GOOGLE_BOOKS_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
     volumes:
       - ./data:/app/data
     restart: unless-stopped

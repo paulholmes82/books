@@ -1,7 +1,8 @@
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production NODE_NO_WARNINGS=1
-COPY package.json ./
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY src ./src
 # Database lives on a mounted volume so it survives rebuilds.
 VOLUME /app/data

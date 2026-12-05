@@ -1,39 +1,32 @@
-// One book in a list: cover, title, author and year, with an optional button on the right.
+// One book in a Material 3 list: cover, title, author and year, an optional
+// third line, and an optional button on the right.
 import type { ReactNode } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text, TouchableRipple } from 'react-native-paper';
 import type { FoundBook } from '../lib/api';
-import { colors } from '../lib/theme';
+import { useAppTheme } from '../lib/theme';
+import { Cover } from './Cover';
 
-export function BookRow({ book, right, extra }: { book: FoundBook; right?: ReactNode; extra?: ReactNode }) {
+export function BookRow({ book, right, extra, onPress }: { book: FoundBook; right?: ReactNode; extra?: ReactNode; onPress?: () => void }) {
+  const { colors } = useAppTheme();
   const meta = [book.authors.slice(0, 2).join(', '), book.year].filter(Boolean).join(' · ');
   return (
-    <View style={styles.row}>
-      {book.coverUrl ? (
-        <Image source={{ uri: book.coverUrl }} style={styles.cover} accessibilityIgnoresInvertColors />
-      ) : (
-        <View style={[styles.cover, styles.noCover]}>
-          <Text style={styles.noCoverText} numberOfLines={3}>{book.title}</Text>
+    <TouchableRipple onPress={onPress} disabled={!onPress}>
+      <View style={styles.row}>
+        <Cover url={book.coverUrl} title={book.title} width={48} />
+        <View style={styles.text}>
+          <Text variant="titleMedium" numberOfLines={2}>{book.title}</Text>
+          {book.subtitle ? <Text variant="bodySmall" numberOfLines={1} style={{ color: colors.onSurfaceVariant }}>{book.subtitle}</Text> : null}
+          {meta ? <Text variant="bodyMedium" numberOfLines={1} style={{ color: colors.onSurfaceVariant }}>{meta}</Text> : null}
+          {extra}
         </View>
-      )}
-      <View style={styles.text}>
-        <Text style={styles.title} numberOfLines={2}>{book.title}</Text>
-        {book.subtitle ? <Text style={styles.subtitle} numberOfLines={1}>{book.subtitle}</Text> : null}
-        {meta ? <Text style={styles.meta} numberOfLines={1}>{meta}</Text> : null}
-        {extra}
+        {right ? <View>{right}</View> : null}
       </View>
-      {right ? <View style={styles.right}>{right}</View> : null}
-    </View>
+    </TouchableRipple>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10, gap: 12 },
-  cover: { width: 48, height: 72, borderRadius: 4, backgroundColor: colors.surface },
-  noCover: { alignItems: 'center', justifyContent: 'center', padding: 4 },
-  noCoverText: { fontSize: 8, color: colors.muted, textAlign: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10, gap: 16 },
   text: { flex: 1, gap: 2 },
-  title: { fontSize: 16, fontWeight: '600', color: colors.text },
-  subtitle: { fontSize: 13, color: colors.muted },
-  meta: { fontSize: 13, color: colors.muted },
-  right: { marginLeft: 4 },
 });

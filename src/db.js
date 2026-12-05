@@ -62,6 +62,33 @@ const MIGRATIONS = [
      (SELECT MAX(r) FROM (SELECT COALESCE(MAX(rev), 0) AS r FROM books UNION ALL SELECT COALESCE(MAX(rev), 0) FROM reads)));
    CREATE INDEX books_rev ON books(rev);
    CREATE INDEX reads_rev ON reads(rev);`,
+
+  // Recommendations (milestone 5): your tastes, the latest suggestions, and
+  // "not interested" / "already read" feedback so a book is never suggested twice.
+  `CREATE TABLE prefs (
+     id INTEGER PRIMARY KEY CHECK (id = 1),
+     genres TEXT NOT NULL DEFAULT '[]',
+     authors TEXT NOT NULL DEFAULT '[]',
+     notes TEXT,
+     updated_at INTEGER NOT NULL
+   );
+   CREATE TABLE recs (
+     id TEXT PRIMARY KEY,
+     batch INTEGER NOT NULL,
+     position INTEGER NOT NULL,
+     book TEXT NOT NULL,
+     reason TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     dismissed_at INTEGER
+   );
+   CREATE INDEX recs_batch ON recs(batch);
+   CREATE TABLE feedback (
+     key TEXT PRIMARY KEY,
+     title TEXT NOT NULL,
+     authors TEXT NOT NULL,
+     kind TEXT NOT NULL CHECK (kind IN ('not_interested', 'already_read')),
+     created_at INTEGER NOT NULL
+   );`,
 ];
 
 function openDb(file, { now = () => Date.now() } = {}) {

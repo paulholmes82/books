@@ -8,10 +8,10 @@ Android app (Expo / React Native, in app/)
    │  HTTPS via Cloudflare Tunnel + Access (service token)
    ▼
 reads.paulholmes.xyz → Mac Mini, Docker
-   └─ this server (Node 22, no dependencies)
+   └─ this server (Node 22; one dependency, the Anthropic SDK)
         ├─ SQLite database (./data/books.db)
         ├─ Open Library → Google Books: book details, covers, ISBN lookup
-        └─ Claude (recommendations, chat) + Groq (small jobs)   ← milestones 5–6
+        └─ Claude (recommendations; chat in milestone 6)
 ```
 
 ## Requirements (agreed)
@@ -41,9 +41,10 @@ buy/library links, Audiobookshelf/Calibre-Web/Readarr integrations.
 | 1 | Server: Docker, database, book search, ISBN lookup, library API, Access check | **done** |
 | 2 | Android app skeleton: talks to the server, search and add | **done** (app/) |
 | 3 | Library screens: status, ratings, dates, notes, tags, filters; offline + sync | **done** |
-| 4 | Barcode scanning | next |
-| 5 | Preferences + recommendations with reasons and feedback (Claude) | |
-| 6 | AI chat | |
+| 4 | Barcode scanning | **done** |
+| 5 | Preferences + recommendations with reasons and feedback (Claude) | **done** |
+| – | Material Design 3 look: Material You colours, dark mode, cover grid | **done** |
+| 6 | AI chat | next |
 | 7 | Polish, nightly database backup, install the APK | |
 | 8 | Reading stats (v1.1) | |
 
@@ -60,6 +61,10 @@ buy/library links, Audiobookshelf/Calibre-Web/Readarr integrations.
 | PATCH | `/api/books/:id` | Change any fields, e.g. `{"status":"read","rating":5}` |
 | DELETE | `/api/books/:id` | Remove a book |
 | POST | `/api/sync` | The phone's two-way sync (below) |
+| GET / PUT | `/api/prefs` | Your genres, authors and notes for recommendations |
+| GET | `/api/recs` | The latest recommendations (`available: false` without an API key) |
+| POST | `/api/recs/refresh` | Ask Claude for a new batch; optional `{"hint":"something short"}` |
+| POST | `/api/recs/:id/feedback` | `{"kind":"not_interested"}` or `"already_read"`: never suggested again |
 
 A book looks like:
 
@@ -97,10 +102,23 @@ readings across and reports it in `merged`.
 The phone syncs on start, when it comes back to the screen, 1.5 s after an
 edit, every minute while changes are waiting, and on pull-to-refresh.
 
+## Recommendations
+
+`POST /api/recs/refresh` sends Claude (`claude-opus-5-5`, medium effort) your
+library (title, author, status, rating, tags, notes), your tastes and every book
+you've turned down, and asks for 14 suggestions with a reason each. Each is
+looked up on Open Library for its cover; books you already have or turned down
+are dropped and the best 10 kept. The batch is stored, so opening Discover is
+free; a new batch costs a few cents. If Claude declines a request, the API's
+server-side fallback retries it on another model.
+
+Needs `ANTHROPIC_API_KEY` in `.env` (console.anthropic.com → API keys).
+Without it the rest of the app works and Discover says recommendations are off.
+
 ## Running it
 
 ```sh
-npm test                 # 21 tests, no network needed
+npm install && npm test  # 40 tests, no network needed
 npm run dev              # local server on :8430 with ./data/dev.db
 
 cp .env.example .env     # on the Mac Mini (~/docker/reads), then edit
@@ -130,7 +148,9 @@ Requests on the home network (e.g. `http://192.168.x.x:8430`) are not checked.
 ## The Android app (app/)
 
 Expo SDK 58 (React Native, TypeScript), with Expo Router: every file in
-`app/src/app/` is a screen. The phone keeps the server address and the
+`app/src/app/` is a screen. The look is Material Design 3 via React Native
+Paper; on Android 12+ the colours come from the phone's wallpaper (Material
+You) through a tiny local native module, `app/modules/reads-colors`. The phone keeps the server address and the
 Cloudflare service token in encrypted storage (Settings tab), never in git.
 
 ```sh
