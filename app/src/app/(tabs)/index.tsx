@@ -169,8 +169,8 @@ const styles = StyleSheet.create({
   screen: { flex: 1 },
   actions: { flexDirection: 'row' },
   search: { marginHorizontal: 16, marginTop: 8 },
-  chipBar: { flexGrow: 0 },
-  chips: { gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
+  chipBar: { flexGrow: 0, flexShrink: 0 }, // never let the list below squash the chips
+  chips: { gap: 8, paddingHorizontal: 16, paddingVertical: 12, alignItems: 'center' },
   statusLine: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
   badge: { position: 'absolute', top: 6, right: 6, borderRadius: 12, padding: 4 },
   count: { textAlign: 'center', padding: 16 },
