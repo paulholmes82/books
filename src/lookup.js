@@ -1,5 +1,6 @@
 // Book details from public APIs. Open Library first (free, no key), then
-// Google Books as a fallback when Open Library has nothing.
+// Google Books as a fallback when Open Library has nothing. When neither has
+// a cover, Apple Books' search (free, no key) often does.
 // Every result is normalised to the same shape so the app never cares
 // which source it came from.
 const { toIsbn13 } = require('./isbn');
@@ -22,6 +23,12 @@ function tidy(results, q) {
     return true;
   });
 }
+
+/** "The Martian: A Novel" → "martian": for matching titles across sources. */
+function plainTitle(t) {
+  return String(t || '').toLowerCase().split(/[:(]/)[0].replace(/^(the|a|an) /, '').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+const surname = (a) => String(a || '').toLowerCase().trim().split(/\s+/).pop()?.replace(/[^a-z]/g, '') || '';
 
 function createLookup({ fetch = globalThis.fetch, googleKey = '', timeoutMs = 8000 } = {}) {
   async function getJSON(url) {
@@ -94,12 +101,35 @@ function createLookup({ fetch = globalThis.fetch, googleKey = '', timeoutMs = 80
     }
   }
 
+  /** A cover from Apple Books for this title and author, or null. Never throws. */
+  async function cover(title, author) {
+    if (!title) return null;
+    try {
+      const qs = new URLSearchParams({ term: `${title} ${author || ''}`.trim(), media: 'ebook', limit: '10' });
+      const data = await getJSON(`https://itunes.apple.com/search?${qs}`);
+      const want = plainTitle(title);
+      const hit = (data.results || []).find((r) => plainTitle(r.trackName) === want && (!author || surname(r.artistName) === surname(author)));
+      // Ask for a bigger picture than the 100px thumbnail; Apple keeps the shape.
+      return hit?.artworkUrl100 ? hit.artworkUrl100.replace(/\/\d+x\d+bb\.(jpg|png)$/, '/600x600bb.$1') : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Fill in missing covers on the first few results (keeps searches quick). */
+  async function withCovers(books, max = 6) {
+    const missing = books.filter((b) => !b.coverUrl).slice(0, max);
+    await Promise.all(missing.map(async (b) => { b.coverUrl = await cover(b.title, b.authors[0]); }));
+    return books;
+  }
+
   return {
+    cover,
     /** Free-text search by title and/or author. */
     async search(q, limit = 20) {
       // Ask for extra so there are still enough after tidying.
       const raw = await withFallback(() => openLibrary({ q }, Math.min(limit * 2, 40)), () => google(q, Math.min(limit * 2, 40)));
-      return tidy(raw, q).slice(0, limit);
+      return withCovers(tidy(raw, q).slice(0, limit));
     },
     /** Look up one book by barcode/ISBN. Returns a book or null. */
     async byIsbn(raw) {
@@ -107,9 +137,11 @@ function createLookup({ fetch = globalThis.fetch, googleKey = '', timeoutMs = 80
       if (!isbn) throw Object.assign(new Error('not a valid ISBN'), { status: 400 });
       const found = await withFallback(() => openLibrary({ isbn }, 1), () => google(`isbn:${isbn}`, 1));
       // Keep the scanned ISBN: a work's first listed ISBN may be another edition.
-      return found[0] ? { ...found[0], isbn13: isbn } : null;
+      if (!found[0]) return null;
+      const [book] = await withCovers([{ ...found[0], isbn13: isbn }]);
+      return book;
     },
   };
 }
 
-module.exports = { createLookup, tidy };
+module.exports = { createLookup, tidy, plainTitle };

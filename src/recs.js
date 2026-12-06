@@ -77,7 +77,8 @@ function createRecs({ db, lookup, recommend, now = () => Date.now(), uuid = () =
     } catch {
       // Lookup is a nice-to-have here: keep the suggestion without a cover.
     }
-    return { title: s.title, subtitle: null, authors: [s.author], year: s.year ?? null, isbn13: null, pages: null, subjects: [], coverUrl: null, olWorkKey: null, googleId: null, source: 'claude' };
+    const coverUrl = lookup.cover ? await lookup.cover(s.title, s.author) : null;
+    return { title: s.title, subtitle: null, authors: [s.author], year: s.year ?? null, isbn13: null, pages: null, subjects: [], coverUrl, olWorkKey: null, googleId: null, source: 'claude' };
   }
 
   async function refresh({ hint } = {}) {

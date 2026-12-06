@@ -92,3 +92,31 @@ test('search drops summaries, study guides, box sets and repeats', () => {
   assert.deepEqual(tidy(results, 'project hail mary').map((x) => x.title), ['Project Hail Mary', 'The Martian']);
   assert.equal(tidy(results, 'project hail mary summary').length, 5, 'clutter kept when asked for (repeats still removed)');
 });
+
+const APPLE = {
+  results: [
+    { trackName: 'Street-Level Superstar: A Novel', artistName: 'Someone Else', artworkUrl100: 'https://img.example/wrong/100x100bb.jpg' },
+    { trackName: 'Street-Level Superstar', artistName: 'Will Hodgkinson', artworkUrl100: 'https://img.example/9781785120213.jpg/100x100bb.jpg' },
+  ],
+};
+
+test('cover: Apple Books, matched on title and author, at a larger size', async () => {
+  const lookup = createLookup({ fetch: fakeFetch({ 'itunes.apple.com': APPLE }) });
+  assert.equal(await lookup.cover('Street-Level Superstar', 'Will Hodgkinson'), 'https://img.example/9781785120213.jpg/600x600bb.jpg');
+  assert.equal(await lookup.cover('Another Book', 'Will Hodgkinson'), null);
+  const down = createLookup({ fetch: fakeFetch({ 'itunes.apple.com': new Error('down') }) });
+  assert.equal(await down.cover('Street-Level Superstar', 'Will Hodgkinson'), null); // never throws
+});
+
+test('search and ISBN lookups fill a missing cover from Apple Books', async () => {
+  const doc = { key: '/works/OL38128691W', title: 'Street-Level Superstar', author_name: ['Will Hodgkinson'], isbn: ['9781785120220'] };
+  const fetch = fakeFetch({ 'openlibrary.org': { docs: [doc] }, 'itunes.apple.com': APPLE });
+  const lookup = createLookup({ fetch });
+  const [found] = await lookup.search('street-level superstar');
+  assert.equal(found.coverUrl, 'https://img.example/9781785120213.jpg/600x600bb.jpg');
+  assert.equal((await lookup.byIsbn('9781785120220')).coverUrl, 'https://img.example/9781785120213.jpg/600x600bb.jpg');
+  // A book that already has a cover doesn't ask Apple.
+  const fetch2 = fakeFetch({ 'openlibrary.org': OL_DUNE });
+  await createLookup({ fetch: fetch2 }).search('dune');
+  assert.ok(!fetch2.calls.some((u) => u.includes('itunes')));
+});

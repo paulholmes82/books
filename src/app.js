@@ -19,6 +19,7 @@ const { viaTunnel, tokenFrom } = require('./access');
 const { STATUSES } = require('./db');
 const { createSync } = require('./sync');
 const { createRecs } = require('./recs');
+const { createCoverFiller } = require('./covers');
 
 const MAX_BODY = 8 * 1024 * 1024; // a first sync can carry the whole library
 
@@ -58,6 +59,8 @@ function createApp({ db, lookup, recommend = null, verifyAccess = null, publicHo
   // [method, pattern, handler]; :params become named groups.
   const sync = createSync(db);
   const recs = createRecs({ db, lookup, recommend });
+  const fillCovers = lookup.cover ? createCoverFiller({ db, lookup, log }) : () => Promise.resolve(0);
+  fillCovers();
   let refreshing = null; // one Claude call at a time
   const routes = [];
   const route = (method, pattern, handler) => {
@@ -127,7 +130,9 @@ function createApp({ db, lookup, recommend = null, verifyAccess = null, publicHo
   route('POST', '/api/sync', async ({ req }) => {
     const body = await readJSON(req);
     try {
-      return [200, sync(body)];
+      const result = sync(body);
+      if (body.books?.length) fillCovers(); // new books may need a cover; picked up by the next sync
+      return [200, result];
     } catch (e) {
       if (e.status) throw new HttpError(e.status, e.message);
       throw e;
