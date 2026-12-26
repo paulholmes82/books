@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { openDb } = require('../src/db');
 const { createApp } = require('../src/app');
-const { looseKey } = require('../src/recs');
+const { looseKey } = require('../src/names');
 
 const found = (title, author, extra = {}) => ({
   title, subtitle: null, authors: [author], year: 2000, isbn13: null, pages: null, subjects: [],
@@ -37,6 +37,8 @@ async function start({ suggestions = [], recommend } = {}) {
 test('looseKey matches editions and subtitles', () => {
   assert.equal(looseKey('The Martian: A Novel', ['Andy Weir']), looseKey('Martian', ['A. Weir']));
   assert.notEqual(looseKey('Dune', ['Frank Herbert']), looseKey('Dune Messiah', ['Frank Herbert']));
+  assert.equal(looseKey('Crónica', ['Gabriel García Márquez']), looseKey('Cronica', ['G. Marquez']), 'accents don\'t matter');
+  assert.notEqual(looseKey('Идиот', ['Фёдор Достоевский']), looseKey('Бесы', ['Фёдор Достоевский']), 'other alphabets count');
 });
 
 test('preferences are saved and tidied', async (t) => {
@@ -121,4 +123,11 @@ test('Claude failures come back as readable errors', async (t) => {
 
   const empty = await start({ recommend: async () => [] }); t.after(empty.close);
   assert.equal((await empty.call('POST', '/api/recs/refresh', {})).status, 502);
+});
+
+test('a null body is an ordinary request with nothing in it, not a server error', async (t) => {
+  const s = await start({ suggestions: [{ title: 'Solaris', author: 'Stanislaw Lem', year: 1961, reason: 'Because.' }] }); t.after(s.close);
+  const r = await s.call('POST', '/api/recs/refresh', null);
+  assert.equal(r.status, 200);
+  assert.equal((await s.call('POST', `/api/recs/${r.body.recs[0].id}/feedback`, null)).status, 400);
 });

@@ -11,22 +11,15 @@
 //  - If the phone added a book we already have under another id (same ISBN or
 //    Open Library work, e.g. added offline twice), we keep ours, store the
 //    phone's copy as deleted, and move its reads onto our copy.
+//  - A cover we found (see covers.js) survives a phone edit made before the
+//    phone had it: the phone never removes covers, it only doesn't know yet.
 const { validateSyncBook, validateRead } = require('./validate');
-const { prefix } = require('./db');
+const { prefix, rowToBook, toRow } = require('./db');
+const { HttpError } = require('./errors');
 
 const MAX_ROWS = 2000;
 
-class SyncError extends Error {
-  constructor(message) { super(message); this.status = 400; }
-}
-
-const BOOK_COLS = {
-  id: 'id', title: 'title', subtitle: 'subtitle', authors: 'authors', year: 'year', isbn13: 'isbn13',
-  pages: 'pages', subjects: 'subjects', coverUrl: 'cover_url', olWorkKey: 'ol_work_key', googleId: 'google_id',
-  status: 'status', rating: 'rating', notes: 'notes', tags: 'tags',
-  createdAt: 'created_at', updatedAt: 'updated_at', deletedAt: 'deleted_at',
-};
-const JSON_COLS = ['authors', 'subjects', 'tags'];
+const refuse = (message) => { throw new HttpError(400, message); };
 
 function rowToRead(r) {
   return {
@@ -52,11 +45,7 @@ function createSync(store) {
   };
 
   function upsertBook(b, rev) {
-    const cols = { rev };
-    for (const [field, col] of Object.entries(BOOK_COLS)) {
-      const v = b[field];
-      cols[col] = JSON_COLS.includes(col) ? JSON.stringify(v ?? []) : v ?? null;
-    }
+    const cols = { rev, ...toRow(b) };
     const names = Object.keys(cols);
     db.prepare(
       `INSERT INTO books (${names.join(',')}) VALUES (${names.map((n) => '@' + n).join(',')})
@@ -81,6 +70,7 @@ function createSync(store) {
       return;
     }
     if (ours && ours.updated_at === b.updatedAt) return; // already have this exact change
+    if (ours?.cover_url && !b.coverUrl) b = { ...b, coverUrl: ours.cover_url };
     if (!b.deletedAt) {
       const dupe = q.dupe.get(b.id, b.isbn13 ?? null, b.olWorkKey ?? null);
       if (dupe) {
@@ -96,7 +86,7 @@ function createSync(store) {
 
   function applyRead(r, merged) {
     if (merged[r.bookId]) r = { ...r, bookId: merged[r.bookId] };
-    if (!q.book.get(r.bookId)) throw new SyncError(`read ${r.id}: book ${r.bookId} is not on the server`);
+    if (!q.book.get(r.bookId)) refuse(`read ${r.id}: book ${r.bookId} is not on the server`);
     const ours = q.read.get(r.id);
     if (ours && ours.updated_at > r.updatedAt) {
       q.bumpRead.run(store.nextRev(), r.id);
@@ -107,43 +97,37 @@ function createSync(store) {
   }
 
   return function sync(body) {
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new SyncError('body must be a JSON object');
+    if (!body || typeof body !== 'object' || Array.isArray(body)) refuse('body must be a JSON object');
     const since = body.since ?? 0;
-    if (!Number.isInteger(since) || since < 0) throw new SyncError('since must be a whole number');
+    if (!Number.isInteger(since) || since < 0) refuse('since must be a whole number');
     const books = body.books ?? [];
     const reads = body.reads ?? [];
-    if (!Array.isArray(books) || !Array.isArray(reads)) throw new SyncError('books and reads must be lists');
-    if (books.length + reads.length > MAX_ROWS) throw new SyncError(`send at most ${MAX_ROWS} rows at a time`);
+    if (!Array.isArray(books) || !Array.isArray(reads)) refuse('books and reads must be lists');
+    if (books.length + reads.length > MAX_ROWS) refuse(`send at most ${MAX_ROWS} rows at a time`);
 
     // Check everything before writing anything.
     const goodBooks = books.map((b) => {
       const { value, error } = validateSyncBook(b);
-      if (error) throw new SyncError(error);
+      if (error) refuse(error);
       return value;
     });
     const goodReads = reads.map((r) => {
       const { value, error } = validateRead(r);
-      if (error) throw new SyncError(error);
+      if (error) refuse(error);
       return value;
     });
 
-    const merged = {};
-    db.exec('BEGIN IMMEDIATE');
-    try {
+    return store.tx(() => {
+      const merged = {};
       for (const b of goodBooks) applyBook(b, merged);
       for (const r of goodReads) applyRead(r, merged);
-      const out = {
+      return {
         cursor: q.cursor.get().value,
-        books: q.booksSince.all(since).map(store.rowToBook),
+        books: q.booksSince.all(since).map(rowToBook),
         reads: q.readsSince.all(since).map(rowToRead),
         merged,
       };
-      db.exec('COMMIT');
-      return out;
-    } catch (e) {
-      db.exec('ROLLBACK');
-      throw e;
-    }
+    });
   };
 }
 

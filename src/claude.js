@@ -1,6 +1,7 @@
 // Asks Claude for book suggestions. Kept apart from recs.js so tests can use a
 // stand-in, and so the API key is only read here.
 const Anthropic = require('@anthropic-ai/sdk');
+const { HttpError } = require('./errors');
 
 const MODEL = 'claude-opus-5-5';
 
@@ -36,7 +37,7 @@ Rules:
 
 // Turn the SDK's error types into messages the phone can show.
 function explain(e) {
-  const fail = (message, status = 502) => Object.assign(new Error(message), { status });
+  const fail = (message, status = 502) => new HttpError(status, message);
   if (e instanceof Anthropic.AuthenticationError) return fail('Claude rejected the API key: check ANTHROPIC_API_KEY on the server');
   if (e instanceof Anthropic.PermissionDeniedError) return fail('The Claude API key is not allowed to use this model');
   if (e instanceof Anthropic.RateLimitError) return fail('Claude is busy (rate limited), try again in a minute', 503);
@@ -61,26 +62,26 @@ function createRecommender({ apiKey, model = MODEL }) {
     let response;
     try {
       response = await client.beta.messages.create({
-      model,
-      max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      thinking: { type: 'adaptive' },
-      output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
-      system: SYSTEM,
-      messages: [{ role: 'user', content: prompt }],
+        model,
+        max_tokens: 16000,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+        thinking: { type: 'adaptive' },
+        output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
+        system: SYSTEM,
+        messages: [{ role: 'user', content: prompt }],
       });
     } catch (e) {
       throw explain(e);
     }
 
-    if (response.stop_reason === 'refusal') throw Object.assign(new Error('Claude declined this request'), { status: 502 });
-    if (response.stop_reason === 'max_tokens') throw Object.assign(new Error('Claude ran out of room, try again'), { status: 502 });
+    if (response.stop_reason === 'refusal') throw new HttpError(502, 'Claude declined this request');
+    if (response.stop_reason === 'max_tokens') throw new HttpError(502, 'Claude ran out of room, try again');
     const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
     try {
       return JSON.parse(text).suggestions;
     } catch {
-      throw Object.assign(new Error('Claude gave an unreadable answer, try again'), { status: 502 });
+      throw new HttpError(502, 'Claude gave an unreadable answer, try again');
     }
   };
 }

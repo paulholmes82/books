@@ -184,8 +184,9 @@ export function createStore(db: Db, opts: StoreOptions) {
       if (f.tag) { where.push('EXISTS (SELECT 1 FROM json_each(b.tags) WHERE value = ?)'); params.push(f.tag); }
       const q = f.query?.trim().toLowerCase();
       if (q) {
-        where.push("(lower(b.title) LIKE ? OR lower(b.authors) LIKE ? OR lower(COALESCE(b.notes, '')) LIKE ? OR lower(b.tags) LIKE ?)");
-        const like = `%${q.replace(/[%_]/g, (m) => '\\' + m)}%`;
+        const cols = ['b.title', 'b.authors', "COALESCE(b.notes, '')", 'b.tags'];
+        where.push(`(${cols.map((c) => `lower(${c}) LIKE ? ESCAPE '\\'`).join(' OR ')})`);
+        const like = `%${q.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
         params.push(like, like, like, like);
       }
       const order: Record<Sort, string> = {

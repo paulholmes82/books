@@ -6,21 +6,22 @@ function createCoverFiller({ db, lookup, log = console }) {
   const tried = new Set();
   let running = null;
 
+  const missing = () => db.raw.prepare('SELECT id FROM books WHERE deleted_at IS NULL AND cover_url IS NULL').all()
+    .filter((r) => !tried.has(r.id)).map((r) => db.getBook(r.id));
+
   async function fill() {
-    const books = db.raw.prepare('SELECT id FROM books WHERE deleted_at IS NULL AND cover_url IS NULL').all()
-      .map((r) => db.getBook(r.id)).filter((b) => b && !tried.has(b.id));
     let found = 0;
-    for (const b of books) {
-      tried.add(b.id);
-      const url = await lookup.cover(b.title, b.authors[0]);
-      // Check again: the book may have changed while we looked.
-      const now = db.getBook(b.id);
-      if (url && now && !now.deletedAt && !now.coverUrl) {
-        db.updateBook(b.id, { coverUrl: url });
-        found++;
+    let looked = 0;
+    // Until none are left: books can arrive (from a sync) while we look.
+    for (let books = missing(); books.length; books = missing()) {
+      for (const b of books) {
+        tried.add(b.id);
+        looked++;
+        const url = await lookup.cover(b.title, b.authors[0]);
+        if (url && db.setFoundCover(b.id, url)) found++;
       }
     }
-    if (found) log.info?.(`covers: found ${found} of ${books.length} missing`);
+    if (found) log.info?.(`covers: found ${found} of ${looked} missing`);
     return found;
   }
 

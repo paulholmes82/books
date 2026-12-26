@@ -23,3 +23,19 @@ test('fills missing covers once, and the change gets a new revision for sync', a
   await fill(); // books already tried aren't asked again
   assert.equal(asked.length, 2);
 });
+
+test('a book added while covers are being looked up gets its turn too', async () => {
+  const db = openDb(':memory:');
+  db.createBook({ title: 'First', authors: ['A'] });
+  let fill;
+  const lookup = {
+    cover: async (title) => {
+      await null; // the network takes a moment
+      if (title === 'First') { db.createBook({ title: 'Second', authors: ['B'] }); fill(); } // a sync arrives meanwhile
+      return `https://img/${title}.jpg`;
+    },
+  };
+  fill = createCoverFiller({ db, lookup, log: {} });
+  assert.equal(await fill(), 2);
+  assert.deepEqual(db.listBooks({ sort: 'title' }).map((b) => b.coverUrl), ['https://img/First.jpg', 'https://img/Second.jpg']);
+});
