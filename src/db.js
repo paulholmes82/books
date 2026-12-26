@@ -11,6 +11,32 @@ const path = require('node:path');
 
 const STATUSES = ['want_to_read', 'reading', 'read', 'abandoned'];
 
+// API field names (camelCase) and their columns (snake_case).
+const EDITABLE_COLS = {
+  title: 'title', subtitle: 'subtitle', authors: 'authors', year: 'year', isbn13: 'isbn13',
+  pages: 'pages', subjects: 'subjects', coverUrl: 'cover_url', olWorkKey: 'ol_work_key',
+  googleId: 'google_id', status: 'status', rating: 'rating', notes: 'notes', tags: 'tags',
+};
+const BOOK_COLS = { id: 'id', ...EDITABLE_COLS, createdAt: 'created_at', updatedAt: 'updated_at', deletedAt: 'deleted_at' };
+const JSON_COLS = ['authors', 'subjects', 'tags'];
+
+function rowToBook(r) {
+  if (!r) return null;
+  return Object.fromEntries(Object.entries(BOOK_COLS).map(([field, col]) => [field, JSON_COLS.includes(col) ? JSON.parse(r[col]) : r[col]]));
+}
+
+const toCol = (col, value) => (JSON_COLS.includes(col) ? JSON.stringify(value ?? []) : value ?? null);
+
+/** The columns to write for the editable fields present in `fields`. */
+function toParams(fields) {
+  return Object.fromEntries(Object.entries(EDITABLE_COLS).filter(([field]) => field in fields).map(([field, col]) => [col, toCol(col, fields[field])]));
+}
+
+/** Every column of a book, for storing a whole row (missing fields become empty). */
+function toRow(book) {
+  return Object.fromEntries(Object.entries(BOOK_COLS).map(([field, col]) => [col, toCol(col, book[field])]));
+}
+
 // Each entry runs once, in order; PRAGMA user_version records how many have run.
 const MIGRATIONS = [
   `CREATE TABLE books (
@@ -96,47 +122,25 @@ function openDb(file, { now = () => Date.now() } = {}) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
-  const version = db.prepare('PRAGMA user_version').get().user_version;
-  for (let v = version; v < MIGRATIONS.length; v++) {
-    db.exec('BEGIN');
+  /** Run fn in a transaction: all of its writes are kept, or none. */
+  function tx(fn) {
+    db.exec('BEGIN IMMEDIATE');
     try {
-      db.exec(MIGRATIONS[v]);
-      db.exec(`PRAGMA user_version = ${v + 1}`);
+      const out = fn();
       db.exec('COMMIT');
+      return out;
     } catch (e) {
       db.exec('ROLLBACK');
       throw e;
     }
   }
 
-  const JSON_COLS = ['authors', 'subjects', 'tags'];
-  // Map API field names (camelCase) to columns (snake_case).
-  const FIELDS = {
-    title: 'title', subtitle: 'subtitle', authors: 'authors', year: 'year', isbn13: 'isbn13',
-    pages: 'pages', subjects: 'subjects', coverUrl: 'cover_url', olWorkKey: 'ol_work_key',
-    googleId: 'google_id', status: 'status', rating: 'rating', notes: 'notes', tags: 'tags',
-  };
-
-  function rowToBook(r) {
-    if (!r) return null;
-    const out = { id: r.id };
-    for (const [field, col] of Object.entries(FIELDS)) {
-      out[field] = JSON_COLS.includes(col) ? JSON.parse(r[col]) : r[col];
-    }
-    out.createdAt = r.created_at;
-    out.updatedAt = r.updated_at;
-    out.deletedAt = r.deleted_at;
-    return out;
-  }
-
-  function toParams(fields) {
-    const cols = {};
-    for (const [field, value] of Object.entries(fields)) {
-      const col = FIELDS[field];
-      if (!col) continue;
-      cols[col] = JSON_COLS.includes(col) ? JSON.stringify(value ?? []) : value ?? null;
-    }
-    return cols;
+  const version = db.prepare('PRAGMA user_version').get().user_version;
+  for (let v = version; v < MIGRATIONS.length; v++) {
+    tx(() => {
+      db.exec(MIGRATIONS[v]);
+      db.exec(`PRAGMA user_version = ${v + 1}`);
+    });
   }
 
   const getStmt = db.prepare('SELECT * FROM books WHERE id = ?');
@@ -146,7 +150,7 @@ function openDb(file, { now = () => Date.now() } = {}) {
   return {
     raw: db,
     nextRev,
-    rowToBook,
+    tx,
 
     getBook(id) {
       return rowToBook(getStmt.get(id));
@@ -181,6 +185,16 @@ function openDb(file, { now = () => Date.now() } = {}) {
       return res.changes ? this.getBook(id) : null;
     },
 
+    /**
+     * Fill in a cover the server found by itself. It gets a new revision, so it
+     * reaches the phone, but not a new updated_at: it isn't an edit of yours, and
+     * must not beat one waiting on the phone. False if there's a cover already.
+     */
+    setFoundCover(id, coverUrl) {
+      const res = db.prepare('UPDATE books SET cover_url = ?, rev = ? WHERE id = ? AND deleted_at IS NULL AND cover_url IS NULL').run(coverUrl, nextRev(), id);
+      return res.changes > 0;
+    },
+
     deleteBook(id) {
       const t = now();
       const res = db.prepare('UPDATE books SET deleted_at = ?, updated_at = ?, rev = ? WHERE id = ? AND deleted_at IS NULL').run(t, t, nextRev(), id);
@@ -211,4 +225,4 @@ function prefix(obj) {
   return Object.fromEntries(Object.entries(obj).map(([k, v]) => ['@' + k, v]));
 }
 
-module.exports = { openDb, STATUSES, prefix };
+module.exports = { openDb, rowToBook, toRow, STATUSES, prefix };

@@ -3,7 +3,9 @@
 // a cover, Apple Books' search (free, no key) often does.
 // Every result is normalised to the same shape so the app never cares
 // which source it came from.
+const { HttpError } = require('./errors');
 const { toIsbn13 } = require('./isbn');
+const { plainTitle, surname } = require('./names');
 
 const UA = 'reads-app/0.1 (personal reading tracker)';
 const OL_FIELDS = 'key,title,subtitle,author_name,first_publish_year,isbn,cover_i,number_of_pages_median,subject';
@@ -23,12 +25,6 @@ function tidy(results, q) {
     return true;
   });
 }
-
-/** "The Martian: A Novel" → "martian": for matching titles across sources. */
-function plainTitle(t) {
-  return String(t || '').toLowerCase().split(/[:(]/)[0].replace(/^(the|a|an) /, '').replace(/[^a-z0-9]+/g, ' ').trim();
-}
-const surname = (a) => String(a || '').toLowerCase().trim().split(/\s+/).pop()?.replace(/[^a-z]/g, '') || '';
 
 function createLookup({ fetch = globalThis.fetch, googleKey = '', timeoutMs = 8000 } = {}) {
   async function getJSON(url) {
@@ -134,7 +130,7 @@ function createLookup({ fetch = globalThis.fetch, googleKey = '', timeoutMs = 80
     /** Look up one book by barcode/ISBN. Returns a book or null. */
     async byIsbn(raw) {
       const isbn = toIsbn13(raw);
-      if (!isbn) throw Object.assign(new Error('not a valid ISBN'), { status: 400 });
+      if (!isbn) throw new HttpError(400, 'not a valid ISBN');
       const found = await withFallback(() => openLibrary({ isbn }, 1), () => google(`isbn:${isbn}`, 1));
       // Keep the scanned ISBN: a work's first listed ISBN may be another edition.
       if (!found[0]) return null;
@@ -144,4 +140,4 @@ function createLookup({ fetch = globalThis.fetch, googleKey = '', timeoutMs = 80
   };
 }
 
-module.exports = { createLookup, tidy, plainTitle };
+module.exports = { createLookup, tidy };

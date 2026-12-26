@@ -220,3 +220,11 @@ test('a server error leaves changes waiting with the message shown', async () =>
   await none.sync();
   assert.match(none.getState().message, /Not connected/);
 });
+
+test('searching finds % and _ in titles', async () => {
+  const s = await phone();
+  await s.addBook({ ...EMMA, title: 'The 100% Solution' });
+  await s.addBook({ ...DUNE, title: 'snake_case' });
+  assert.deepEqual((await s.listBooks({ query: '100%' })).map((b) => b.title), ['The 100% Solution']);
+  assert.deepEqual((await s.listBooks({ query: 'e_c' })).map((b) => b.title), ['snake_case']);
+});

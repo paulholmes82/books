@@ -6,6 +6,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { openDb } = require('../src/db');
 const { createSync } = require('../src/sync');
+const { createCoverFiller } = require('../src/covers');
 
 const B1 = '11111111-1111-4111-8111-111111111111';
 const B2 = '22222222-2222-4222-8222-222222222222';
@@ -139,4 +140,20 @@ test('a database from milestone 1 is upgraded and its books get revisions', () =
   db.createBook({ title: 'Emma' });
   assert.equal(createSync(db)({ since: r.cursor }).books[0].title, 'Emma', 'new writes get later revisions');
   db.close();
+});
+
+test('a cover the server found never beats an edit made on the phone before it', async () => {
+  let clock = 5000;
+  const db = openDb(':memory:', { now: () => clock });
+  const sync = createSync(db);
+  const added = book({ coverUrl: null, updatedAt: 1000 });
+  const { cursor } = sync({ books: [added] });
+  const fill = createCoverFiller({ db, lookup: { cover: async () => 'https://img/dune.jpg' }, log: {} });
+  assert.equal(await fill(), 1);
+
+  // You rated it on the phone (offline) before the cover was found; it syncs afterwards.
+  const r = sync({ since: cursor, books: [{ ...added, rating: 5, updatedAt: 3000 }] });
+  assert.equal(r.books.length, 1);
+  assert.equal(r.books[0].rating, 5, 'the edit is kept');
+  assert.equal(r.books[0].coverUrl, 'https://img/dune.jpg', 'and so is the cover');
 });

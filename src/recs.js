@@ -9,16 +9,11 @@
 // The latest batch is kept, so opening Discover costs nothing; a new batch is
 // made only when you ask for one.
 const crypto = require('node:crypto');
+const { HttpError } = require('./errors');
+const { looseKey, surname } = require('./names');
 
 const COUNT = 10;
 const KINDS = ['not_interested', 'already_read'];
-
-/** "The Martian" by "Andy Weir" → "the martian|weir": matches across editions and subtitles. */
-function looseKey(title, authors) {
-  const t = String(title).toLowerCase().split(/[:(]/)[0].replace(/^(the|a|an) /, '').replace(/[^a-z0-9]+/g, ' ').trim();
-  const last = String(authors?.[0] || '').toLowerCase().trim().split(/\s+/).pop() || '';
-  return `${t}|${last.replace(/[^a-z0-9]/g, '')}`;
-}
 
 function cleanList(v, max = 30) {
   if (!Array.isArray(v)) return [];
@@ -49,7 +44,8 @@ function createRecs({ db, lookup, recommend, now = () => Date.now(), uuid = () =
   function taken() {
     const keys = new Set();
     for (const b of raw.prepare('SELECT title, authors FROM books WHERE deleted_at IS NULL').all()) keys.add(looseKey(b.title, JSON.parse(b.authors)));
-    for (const f of raw.prepare('SELECT key FROM feedback').all()) keys.add(f.key);
+    // Worked out again rather than read from the key column, so a change to looseKey applies to old feedback too.
+    for (const f of raw.prepare('SELECT title, authors FROM feedback').all()) keys.add(looseKey(f.title, JSON.parse(f.authors)));
     return keys;
   }
 
@@ -72,7 +68,7 @@ function createRecs({ db, lookup, recommend, now = () => Date.now(), uuid = () =
     try {
       const found = await lookup.search(`${s.title} ${s.author}`, 5);
       const match = found.find((b) => looseKey(b.title, b.authors) === wanted)
-        || found.find((b) => looseKey(b.title, b.authors).split('|')[1] === wanted.split('|')[1]);
+        || found.find((b) => surname(b.authors[0]) === surname(s.author));
       if (match) return match;
     } catch {
       // Lookup is a nice-to-have here: keep the suggestion without a cover.
@@ -83,7 +79,7 @@ function createRecs({ db, lookup, recommend, now = () => Date.now(), uuid = () =
 
   async function refresh({ hint } = {}) {
     if (!recommend) {
-      throw Object.assign(new Error('Recommendations need a Claude API key: add ANTHROPIC_API_KEY to the server\'s .env'), { status: 503 });
+      throw new HttpError(503, 'Recommendations need a Claude API key: add ANTHROPIC_API_KEY to the server\'s .env');
     }
     const books = db.listBooks();
     const reads = raw.prepare(`SELECT book_id, MAX(finished_on) AS finished FROM reads WHERE deleted_at IS NULL GROUP BY book_id`).all();
@@ -116,28 +112,23 @@ function createRecs({ db, lookup, recommend, now = () => Date.now(), uuid = () =
 
     const resolved = await Promise.all(fresh.map(async (s) => ({ book: await resolve(s), reason: String(s.reason).slice(0, 600) })));
     const kept = resolved.filter((r) => !db.findDuplicate(r.book) && !keys.has(looseKey(r.book.title, r.book.authors))).slice(0, COUNT);
-    if (!kept.length) throw Object.assign(new Error('No new suggestions this time, try again'), { status: 502 });
+    if (!kept.length) throw new HttpError(502, 'No new suggestions this time, try again');
 
     const batch = (raw.prepare('SELECT MAX(batch) AS b FROM recs').get().b ?? 0) + 1;
     const t = now();
     const insert = raw.prepare('INSERT INTO recs (id, batch, position, book, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)');
-    raw.exec('BEGIN');
-    try {
+    db.tx(() => {
       raw.prepare('DELETE FROM recs WHERE batch < ?').run(batch - 1); // keep the previous batch only
       kept.forEach((r, i) => insert.run(uuid(), batch, i, JSON.stringify(r.book), r.reason, t));
-      raw.exec('COMMIT');
-    } catch (e) {
-      raw.exec('ROLLBACK');
-      throw e;
-    }
+    });
     return list();
   }
 
   /** "Not interested" or "Already read": never suggest it again. */
   function feedback(id, kind) {
-    if (!KINDS.includes(kind)) throw Object.assign(new Error(`kind must be one of ${KINDS.join(', ')}`), { status: 400 });
+    if (!KINDS.includes(kind)) throw new HttpError(400, `kind must be one of ${KINDS.join(', ')}`);
     const r = raw.prepare('SELECT * FROM recs WHERE id = ?').get(id);
-    if (!r) throw Object.assign(new Error('suggestion not found'), { status: 404 });
+    if (!r) throw new HttpError(404, 'suggestion not found');
     const book = JSON.parse(r.book);
     const t = now();
     raw.prepare('UPDATE recs SET dismissed_at = ? WHERE id = ?').run(t, id);
@@ -150,4 +141,4 @@ function createRecs({ db, lookup, recommend, now = () => Date.now(), uuid = () =
   return { getPrefs, setPrefs, list, refresh, feedback, available: !!recommend };
 }
 
-module.exports = { createRecs, looseKey, COUNT };
+module.exports = { createRecs, COUNT };

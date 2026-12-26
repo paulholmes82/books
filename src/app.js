@@ -14,6 +14,7 @@
 //   GET    /api/recs                   the latest recommendations (see recs.js)
 //   POST   /api/recs/refresh           ask Claude for a new batch ({ hint } optional)
 //   POST   /api/recs/:id/feedback      { kind: not_interested | already_read }
+const { HttpError } = require('./errors');
 const { validateBook } = require('./validate');
 const { viaTunnel, tokenFrom } = require('./access');
 const { STATUSES } = require('./db');
@@ -22,10 +23,6 @@ const { createRecs } = require('./recs');
 const { createCoverFiller } = require('./covers');
 
 const MAX_BODY = 8 * 1024 * 1024; // a first sync can carry the whole library
-
-class HttpError extends Error {
-  constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; }
-}
 
 function send(res, status, body) {
   const json = JSON.stringify(body);
@@ -50,7 +47,7 @@ async function upstream(fn) {
   try {
     return await fn();
   } catch (e) {
-    if (e.status) throw new HttpError(e.status, e.message);
+    if (e.status) throw e;
     throw new HttpError(502, 'book lookup failed, try again', { detail: e.message });
   }
 }
@@ -129,25 +126,10 @@ function createApp({ db, lookup, recommend = null, verifyAccess = null, publicHo
 
   route('POST', '/api/sync', async ({ req }) => {
     const body = await readJSON(req);
-    try {
-      const result = sync(body);
-      if (body.books?.length) fillCovers(); // new books may need a cover; picked up by the next sync
-      return [200, result];
-    } catch (e) {
-      if (e.status) throw new HttpError(e.status, e.message);
-      throw e;
-    }
+    const result = sync(body);
+    if (body.books?.length) fillCovers(); // new books may need a cover; picked up by the next sync
+    return [200, result];
   });
-
-  // Errors from recs.js carry a status; turn them into HTTP errors.
-  const passStatus = async (fn) => {
-    try {
-      return await fn();
-    } catch (e) {
-      if (e.status) throw new HttpError(e.status, e.message);
-      throw e;
-    }
-  };
 
   route('GET', '/api/prefs', () => [200, { prefs: recs.getPrefs() }]);
 
@@ -157,13 +139,13 @@ function createApp({ db, lookup, recommend = null, verifyAccess = null, publicHo
 
   route('POST', '/api/recs/refresh', async ({ req }) => {
     const body = await readJSON(req);
-    if (!refreshing) refreshing = passStatus(() => recs.refresh({ hint: body.hint })).finally(() => { refreshing = null; });
+    if (!refreshing) refreshing = recs.refresh({ hint: body?.hint }).finally(() => { refreshing = null; });
     return [200, { ...(await refreshing), available: recs.available }];
   });
 
   route('POST', '/api/recs/:id/feedback', async ({ req, params }) => {
     const body = await readJSON(req);
-    return [200, await passStatus(() => recs.feedback(params.id, body.kind))];
+    return [200, recs.feedback(params.id, body?.kind)];
   });
 
   return async function handle(req, res) {
@@ -189,7 +171,7 @@ function createApp({ db, lookup, recommend = null, verifyAccess = null, publicHo
       const [status, body] = await r.handler({ req, params, query: url.searchParams });
       send(res, status, body);
     } catch (e) {
-      const known = e instanceof HttpError;
+      const known = !!e.status; // made to be shown (errors.js); anything else is a bug and stays private
       const status = known ? e.status : 500;
       if (status >= 500) log.error(`${req.method} ${url.pathname}: ${e.extra?.detail || e.message}`);
       const extra = { ...(e.extra || {}) };
