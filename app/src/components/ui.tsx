@@ -4,6 +4,7 @@ import type { ComponentProps, ReactNode } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Chip, Icon, Text, TouchableRipple } from 'react-native-paper';
 import { STATUS_LABELS, type Status } from '../lib/api';
+import type { Scan } from '../lib/store';
 import type { SyncState } from '../lib/sync';
 import { useAppTheme } from '../lib/theme';
 
@@ -68,6 +69,23 @@ export function SyncBanner({ sync, onPress }: { sync: SyncState; onPress: () => 
       <View style={styles.bannerRow}>
         <Icon source={icon} size={16} color={fg} />
         <Text variant="labelMedium" style={{ color: fg }}>{text}</Text>
+      </View>
+    </TouchableRipple>
+  );
+}
+
+/** Barcodes scanned offline that aren't books yet. */
+export function ScansBanner({ scans, onPress }: { scans: Scan[]; onPress: () => void }) {
+  const { colors } = useAppTheme();
+  if (!scans.length) return null;
+  const missing = scans.filter((s) => s.state === 'not_found').length;
+  const text = missing ? `${missing} scanned book${missing === 1 ? '' : 's'} not found · tap to fix`
+    : `${scans.length} scanned book${scans.length === 1 ? '' : 's'} waiting to be looked up`;
+  return (
+    <TouchableRipple onPress={onPress} accessibilityRole="button" style={[styles.banner, { backgroundColor: colors.tertiaryContainer }]}>
+      <View style={styles.bannerRow}>
+        <Icon source="barcode" size={16} color={colors.onTertiaryContainer} />
+        <Text variant="labelMedium" style={{ color: colors.onTertiaryContainer }}>{text}</Text>
       </View>
     </TouchableRipple>
   );

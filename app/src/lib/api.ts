@@ -85,6 +85,31 @@ export interface RecsResponse {
   available: boolean;
 }
 
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** A book Claude recommended in the chat. */
+export interface ChatBook {
+  book: FoundBook;
+  reason: string;
+  /** Your copy's id, when you already have it. */
+  inLibrary: string | null;
+}
+
+export interface ChatReply {
+  reply: string;
+  books: ChatBook[];
+}
+
+export interface BackupStatus {
+  /** The day of the newest copy (YYYY-MM-DD) */
+  last: string | null;
+  count: number;
+  error: string | null;
+}
+
 export interface ServerConfig {
   baseUrl: string;
   clientId: string;
@@ -192,6 +217,8 @@ export function createApi(config: ServerConfig, fetchFn: FetchFn = fetch, timeou
     refreshRecs: (hint?: string) => request<RecsResponse>('POST', '/api/recs/refresh', { hint }, 100_000),
     recFeedback: (id: string, kind: 'not_interested' | 'already_read') =>
       request<{ ok: boolean }>('POST', `/api/recs/${encodeURIComponent(id)}/feedback`, { kind }),
+    chat: (messages: ChatMessage[]) => request<ChatReply>('POST', '/api/chat', { messages }, 100_000),
+    backups: () => request<{ backups: BackupStatus | null }>('GET', '/api/backups').then((r) => r.backups),
     updateBook: (id: string, fields: Partial<Pick<Book, 'status' | 'rating' | 'notes' | 'tags'>>) =>
       request<{ book: Book }>('PATCH', `/api/books/${id}`, fields).then((r) => r.book),
   };

@@ -30,6 +30,15 @@ export interface BookListItem extends Book {
   lastFinishedOn: string | null;
 }
 
+/** A barcode scanned without a connection, waiting to be looked up. Only on this phone. */
+export interface Scan {
+  isbn: string;
+  status: Status;
+  /** The day it was scanned: the reading dates use this, not the day it's found. */
+  scannedOn: string;
+  state: 'waiting' | 'not_found';
+}
+
 export function localToday(d = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -50,6 +59,10 @@ const SCHEMA = [
    );
    CREATE INDEX IF NOT EXISTS reads_book ON reads(book_id);
    CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
+  `CREATE TABLE IF NOT EXISTS scans (
+     isbn TEXT PRIMARY KEY, status TEXT NOT NULL, scanned_on TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'waiting',
+     created_at INTEGER NOT NULL
+   );`,
 ];
 
 const JSON_COLS = ['authors', 'subjects', 'tags'] as const;
@@ -163,13 +176,35 @@ export function createStore(db: Db, opts: StoreOptions) {
   }
 
   /** Status changes also keep the reading dates right. */
-  async function applyStatus(bookId: string, status: Status) {
+  async function applyStatus(bookId: string, status: Status, on = today()) {
     const open = await openRead(bookId);
-    if (status === 'reading' && !open) await newRead(bookId, today(), null);
+    if (status === 'reading' && !open) await newRead(bookId, on, null);
     if (status === 'read') {
-      if (open) await changeRead(open, { finishedOn: today() });
-      else await newRead(bookId, null, today());
+      if (open) await changeRead(open, { finishedOn: on });
+      else await newRead(bookId, null, on);
     }
+  }
+
+  async function findCopy(found: Pick<FoundBook, 'isbn13' | 'olWorkKey'>): Promise<Book | null> {
+    if (!found.isbn13 && !found.olWorkKey) return null;
+    const r = await db.getFirstAsync<Row>(
+      `SELECT * FROM books WHERE deleted_at IS NULL AND ((isbn13 IS NOT NULL AND isbn13 = ?) OR (ol_work_key IS NOT NULL AND ol_work_key = ?)) LIMIT 1`,
+      [found.isbn13 ?? null, found.olWorkKey ?? null]);
+    return r ? rowToBook(r) : null;
+  }
+
+  async function insertBook(found: FoundBook, status: Status, on?: string): Promise<{ book: Book; existed: boolean }> {
+    const existing = await findCopy(found);
+    if (existing) return { book: existing, existed: true };
+    const t = now();
+    const { source, ...fields } = found as FoundBook & { source?: string };
+    const book: Book = {
+      ...fields, id: opts.uuid(), status, rating: null, notes: null, tags: [],
+      createdAt: t, updatedAt: t, deletedAt: null,
+    };
+    await putBook(book, 1);
+    await applyStatus(book.id, status, on);
+    return { book, existed: false };
   }
 
   return {
@@ -222,27 +257,26 @@ export function createStore(db: Db, opts: StoreOptions) {
     },
 
     /** The library copy of a search result, if you already have it. */
-    async findCopy(found: Pick<FoundBook, 'isbn13' | 'olWorkKey'>): Promise<Book | null> {
-      if (!found.isbn13 && !found.olWorkKey) return null;
-      const r = await db.getFirstAsync<Row>(
-        `SELECT * FROM books WHERE deleted_at IS NULL AND ((isbn13 IS NOT NULL AND isbn13 = ?) OR (ol_work_key IS NOT NULL AND ol_work_key = ?)) LIMIT 1`,
-        [found.isbn13 ?? null, found.olWorkKey ?? null]);
-      return r ? rowToBook(r) : null;
+    findCopy,
+
+    /** A book of yours with this title and first author, for warning before adding it again by hand. */
+    async findSimilar(title: string, authors: string[]): Promise<Book | null> {
+      const plain = (v: string) => v.trim().toLowerCase();
+      const rows = await db.getAllAsync<Row>('SELECT * FROM books WHERE deleted_at IS NULL', []);
+      return rows.map(rowToBook).find((b) => plain(b.title) === plain(title) && plain(b.authors[0] ?? '') === plain(authors[0] ?? '')) ?? null;
     },
 
     addBook(found: FoundBook, status: Status = 'want_to_read'): Promise<{ book: Book; existed: boolean }> {
+      return write(() => insertBook(found, status));
+    },
+
+    /** Correct a book's own details (title, authors, year, pages, ISBN). */
+    editBook(id: string, fields: Partial<Pick<Book, 'title' | 'authors' | 'year' | 'pages' | 'isbn13'>>): Promise<Book> {
       return write(async () => {
-        const existing = await this.findCopy(found);
-        if (existing) return { book: existing, existed: true };
-        const t = now();
-        const { source, ...fields } = found as FoundBook & { source?: string };
-        const book: Book = {
-          ...fields, id: opts.uuid(), status, rating: null, notes: null, tags: [],
-          createdAt: t, updatedAt: t, deletedAt: null,
-        };
-        await putBook(book, 1);
-        await applyStatus(book.id, status);
-        return { book, existed: false };
+        // The server allows one book per ISBN and would merge the two: refuse here, where you can see why.
+        const other = fields.isbn13 ? await findCopy({ isbn13: fields.isbn13, olWorkKey: null }) : null;
+        if (other && other.id !== id) throw new Error(`“${other.title}” already has that ISBN.`);
+        return changeBook(id, fields);
       });
     },
 
@@ -285,6 +319,60 @@ export function createStore(db: Db, opts: StoreOptions) {
         const r = await db.getFirstAsync<Row>('SELECT * FROM reads WHERE id = ?', [id]);
         if (r) await changeRead(rowToRead(r), { deletedAt: now() });
       });
+    },
+
+    // ---- barcodes scanned offline (see scans.ts) ----
+
+    async listScans(): Promise<Scan[]> {
+      const rows = await db.getAllAsync<Row>('SELECT * FROM scans ORDER BY created_at DESC', []);
+      return rows.map((r) => ({ isbn: r.isbn, status: r.status, scannedOn: r.scanned_on, state: r.state }));
+    },
+
+    addScan(isbn: string, status: Status): Promise<void> {
+      return write(async () => {
+        await db.runAsync("INSERT OR REPLACE INTO scans (isbn, status, scanned_on, state, created_at) VALUES (?, ?, ?, 'waiting', ?)",
+          [isbn, status, today(), now()]);
+      });
+    },
+
+    setScanState(isbn: string, state: Scan['state']): Promise<void> {
+      return write(async () => { await db.runAsync('UPDATE scans SET state = ? WHERE isbn = ?', [state, isbn]); });
+    },
+
+    removeScan(isbn: string): Promise<void> {
+      return write(async () => { await db.runAsync('DELETE FROM scans WHERE isbn = ?', [isbn]); });
+    },
+
+    /** The book was found: into the library, and off the waiting list. Null if you removed the scan meanwhile. */
+    finishScan(isbn: string, found: FoundBook): Promise<{ book: Book; existed: boolean } | null> {
+      return write(async () => {
+        const scan = await db.getFirstAsync<Row>('SELECT * FROM scans WHERE isbn = ?', [isbn]);
+        if (!scan) return null;
+        const out = await insertBook(found, scan.status, scan.scanned_on);
+        await db.runAsync('DELETE FROM scans WHERE isbn = ?', [isbn]);
+        return out;
+      });
+    },
+
+    // ---- small things kept on this phone (the chat) ----
+
+    async getNote(key: string): Promise<string | null> {
+      const r = await db.getFirstAsync<Row>('SELECT value FROM meta WHERE key = ?', [`note:${key}`]);
+      return r?.value ?? null;
+    },
+
+    setNote(key: string, value: string | null): Promise<void> {
+      return write(async () => {
+        if (value === null) await db.runAsync('DELETE FROM meta WHERE key = ?', [`note:${key}`]);
+        else await db.runAsync('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [`note:${key}`, value]);
+      });
+    },
+
+    /** Everything the stats need (see stats.ts). */
+    async statsData(): Promise<{ books: Book[]; reads: Read[] }> {
+      const books = (await db.getAllAsync<Row>('SELECT * FROM books WHERE deleted_at IS NULL', [])).map(rowToBook);
+      const reads = (await db.getAllAsync<Row>('SELECT * FROM reads WHERE deleted_at IS NULL', [])).map(rowToRead);
+      return { books, reads };
     },
 
     // ---- for sync.ts ----

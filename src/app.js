@@ -14,12 +14,15 @@
 //   GET    /api/recs                   the latest recommendations (see recs.js)
 //   POST   /api/recs/refresh           ask Claude for a new batch ({ hint } optional)
 //   POST   /api/recs/:id/feedback      { kind: not_interested | already_read }
+//   POST   /api/chat                   { messages: [{ role, content }] } → { reply, books } (see chat.js)
+//   GET    /api/backups                when the last nightly copy was made (see backup.js)
 const { HttpError } = require('./errors');
 const { validateBook } = require('./validate');
 const { viaTunnel, tokenFrom } = require('./access');
 const { STATUSES } = require('./db');
 const { createSync } = require('./sync');
 const { createRecs } = require('./recs');
+const { createChat } = require('./chat');
 const { createCoverFiller } = require('./covers');
 
 const MAX_BODY = 8 * 1024 * 1024; // a first sync can carry the whole library
@@ -52,10 +55,11 @@ async function upstream(fn) {
   }
 }
 
-function createApp({ db, lookup, recommend = null, verifyAccess = null, publicHost = '', log = console }) {
+function createApp({ db, lookup, recommend = null, converse = null, backups = null, verifyAccess = null, publicHost = '', log = console }) {
   // [method, pattern, handler]; :params become named groups.
   const sync = createSync(db);
   const recs = createRecs({ db, lookup, recommend });
+  const chat = createChat({ db, recs, converse });
   const fillCovers = lookup.cover ? createCoverFiller({ db, lookup, log }) : () => Promise.resolve(0);
   fillCovers();
   let refreshing = null; // one Claude call at a time
@@ -147,6 +151,10 @@ function createApp({ db, lookup, recommend = null, verifyAccess = null, publicHo
     const body = await readJSON(req);
     return [200, recs.feedback(params.id, body?.kind)];
   });
+
+  route('POST', '/api/chat', async ({ req }) => [200, await chat.chat(await readJSON(req))]);
+
+  route('GET', '/api/backups', () => [200, { backups: backups ? backups.status() : null }]);
 
   return async function handle(req, res) {
     const started = Date.now();

@@ -108,7 +108,12 @@ export default function Discover() {
 
   const header = (
     <Tabs.Screen options={{
-      headerRight: () => <IconButton icon="tune-variant" onPress={() => router.push('/preferences')} accessibilityLabel="Your tastes" disabled={!configured} />,
+      headerRight: () => (
+        <View style={{ flexDirection: 'row' }}>
+          <IconButton icon="chat-outline" onPress={() => router.push('/chat')} accessibilityLabel="Ask about books" disabled={!configured} />
+          <IconButton icon="tune-variant" onPress={() => router.push('/preferences')} accessibilityLabel="Your tastes" disabled={!configured} />
+        </View>
+      ),
     }} />
   );
 
@@ -142,6 +147,7 @@ export default function Discover() {
         contentStyle={{ paddingVertical: 4 }}>
         {thinking ? 'Thinking… up to a minute' : data?.generatedAt ? 'New suggestions' : 'Get suggestions'}
       </Button>
+      <Button icon="chat-outline" onPress={() => router.push('/chat')}>Ask for something specific</Button>
       {error ? <HelperText type="error">{error}</HelperText> : null}
       {data?.generatedAt && recs.length ? (
         <Text variant="labelMedium" style={{ color: colors.onSurfaceVariant }}>Suggested {ago(data.generatedAt)}</Text>

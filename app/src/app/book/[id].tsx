@@ -9,15 +9,9 @@ import { Cover } from '../../components/Cover';
 import { EmptyState, Section, StatusPicker, Stars } from '../../components/ui';
 import type { Read, Status } from '../../lib/api';
 import { useData, useQuery } from '../../lib/data';
+import { prettyDate } from '../../lib/dates';
 import { localToday } from '../../lib/store';
 import { useAppTheme } from '../../lib/theme';
-
-/** "2026-12-04" → "4 Dec 2026" */
-function prettyDate(d: string | null): string {
-  if (!d) return '';
-  const [y, m, day] = d.split('-').map(Number);
-  return `${day} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]} ${y}`;
-}
 
 function pickDate(current: string | null, onPick: (d: string) => void) {
   const base = current ? new Date(current + 'T12:00:00') : new Date();
@@ -112,7 +106,11 @@ export default function BookPage() {
   const muted = { color: colors.onSurfaceVariant };
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Stack.Screen options={{ title: '' }} />
+      <Stack.Screen options={{
+        title: '',
+        headerRight: () => <IconButton icon="pencil-outline" accessibilityLabel="Correct this book's details"
+          onPress={() => router.push({ pathname: '/edit', params: { id } })} />,
+      }} />
       <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.head}>
           <Cover url={book.coverUrl} title={book.title} width={112} large />

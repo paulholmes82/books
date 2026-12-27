@@ -1,5 +1,5 @@
 // Search: find a book online (title or author) and add it to your library, or
-// scan its barcode. Adding works even if the connection drops afterwards: it's
+// scan its barcode, or type its details in if it can't be found. Adding works even if the connection drops afterwards: it's
 // saved on the phone and synced later.
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -63,6 +63,12 @@ export default function Search() {
     }
   }
 
+  const byHand = (
+    <Button icon="pencil-plus-outline" onPress={() => router.push({ pathname: '/edit', params: results ? { title: q.trim() } : {} })}>
+      {results?.length ? 'Not here? Add it by hand' : 'Add a book by hand'}
+    </Button>
+  );
+
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
       <Searchbar value={q} onChangeText={setQ} onSubmitEditing={run} onIconPress={run} placeholder="Title or author"
@@ -86,14 +92,15 @@ export default function Search() {
               )} />
             );
           }}
+          ListFooterComponent={results?.length ? <View style={styles.footer}>{byHand}</View> : undefined}
           ListEmptyComponent={results ? (
-            <EmptyState icon="book-search-outline" title="No books found" hint="Try fewer words, or the author's surname." />
+            <EmptyState icon="book-search-outline" title="No books found" hint="Try fewer words, or the author's surname.">{byHand}</EmptyState>
           ) : (
-            <EmptyState icon="magnify" title="Find a book" hint="Search by title or author, or scan the barcode on the back." />
+            <EmptyState icon="magnify" title="Find a book" hint="Search by title or author, or scan the barcode on the back.">{byHand}</EmptyState>
           )}
         />
       )}
-      <FAB icon="barcode-scan" label="Scan" style={styles.fab} onPress={() => router.push('/scan')} disabled={!configured} />
+      <FAB icon="barcode-scan" label="Scan" style={styles.fab} onPress={() => router.push('/scan')} />
     </View>
   );
 }
@@ -101,6 +108,7 @@ export default function Search() {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   search: { margin: 16, marginBottom: 8 },
+  footer: { alignItems: 'center', paddingVertical: 16 },
   helper: { paddingHorizontal: 16 },
   fab: { position: 'absolute', right: 16, bottom: 16 },
 });

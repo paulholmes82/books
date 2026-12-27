@@ -11,7 +11,7 @@ reads.paulholmes.xyz → Mac Mini, Docker
    └─ this server (Node 22; one dependency, the Anthropic SDK)
         ├─ SQLite database (./data/books.db)
         ├─ Open Library → Google Books: book details, covers, ISBN lookup
-        └─ Claude (recommendations; chat in milestone 6)
+        └─ Claude (recommendations and chat)
 ```
 
 ## Requirements (agreed)
@@ -44,9 +44,9 @@ buy/library links, Audiobookshelf/Calibre-Web/Readarr integrations.
 | 4 | Barcode scanning | **done** |
 | 5 | Preferences + recommendations with reasons and feedback (Claude) | **done** |
 | – | Material Design 3 look: Material You colours, dark mode, cover grid | **done** |
-| 6 | AI chat | next |
-| 7 | Polish, nightly database backup, install the APK | |
-| 8 | Reading stats (v1.1) | |
+| 6 | AI chat | **done** |
+| 7 | Nightly database backup; scan offline; add or correct a book by hand | **done** |
+| 8 | Reading stats and a year in books (v1.1) | **done** |
 
 ## API
 
@@ -65,6 +65,8 @@ buy/library links, Audiobookshelf/Calibre-Web/Readarr integrations.
 | GET | `/api/recs` | The latest recommendations (`available: false` without an API key) |
 | POST | `/api/recs/refresh` | Ask Claude for a new batch; optional `{"hint":"something short"}` |
 | POST | `/api/recs/:id/feedback` | `{"kind":"not_interested"}` or `"already_read"`: never suggested again |
+| POST | `/api/chat` | Ask for a book in your own words (below) |
+| GET | `/api/backups` | When the last nightly copy was made, and any error |
 
 A book looks like:
 
@@ -100,7 +102,15 @@ Library work), the server keeps one, returns the other as deleted, moves its
 readings across and reports it in `merged`.
 
 The phone syncs on start, when it comes back to the screen, 1.5 s after an
-edit, every minute while changes are waiting, and on pull-to-refresh.
+edit, every minute while changes or scans are waiting, and on pull-to-refresh.
+
+**Scanning offline:** with no connection, a scanned barcode is kept on the phone
+(table `scans`) with the status you picked and the day you scanned it. After the
+next successful sync each one is looked up and added, dated the day of the scan.
+Ones that can't be found stay in the list for you to type in by hand.
+
+**Reading stats** are worked out on the phone from finish dates. A re-read
+counts again; books marked Read with no finish date are counted apart.
 
 ## Recommendations
 
@@ -115,10 +125,38 @@ server-side fallback retries it on another model.
 Needs `ANTHROPIC_API_KEY` in `.env` (console.anthropic.com → API keys).
 Without it the rest of the app works and Discover says recommendations are off.
 
+## Chat
+
+`POST /api/chat` with `{"messages":[{"role":"user","content":"like Piranesi but shorter"}]}`
+returns `{ "reply": "...", "books": [{ "book": {...}, "reason": "...", "inLibrary": null }] }`:
+at most five books, each looked up for its cover and marked if you have it.
+Claude sees the same things as for recommendations, plus page counts. The
+conversation is kept on the phone and sent each time (the last 20 messages);
+the server stores none of it. Your library is cached by the API for five
+minutes, so follow-up questions cost less than the first.
+
+## Backups
+
+The server writes a complete, checked copy of its database to `data/backups/`
+soon after midnight (`books-2026-12-27.db`) and keeps the newest 14. The Mac's
+own nightly backup jobs copy that folder with everything else, so nothing there
+needs changing. (They also copy `books.db` itself, but a live database copied
+that way can be missing its newest changes.) Settings in the app shows the date
+of the last copy, and says if one failed.
+
+To go back to a copy, on the Mac Mini:
+
+```sh
+cd ~/docker/reads && docker compose stop
+mv data/books.db data/books.before-restore.db && rm -f data/books.db-wal data/books.db-shm
+cp data/backups/books-2026-12-27.db data/books.db
+docker compose start
+```
+
 ## Running it
 
 ```sh
-npm install && npm test  # 40 tests, no network needed
+npm install && npm test  # no network needed
 npm run dev              # local server on :8430 with ./data/dev.db
 
 cp .env.example .env     # on the Mac Mini (~/docker/reads), then edit
@@ -156,7 +194,7 @@ Cloudflare service token in encrypted storage (Settings tab), never in git.
 ```sh
 cd app
 npm install
-npm test            # connection tests (plain Node, no phone needed)
+npm test            # everything but the screens (plain Node, no phone needed)
 npm run typecheck
 
 ```

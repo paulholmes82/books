@@ -5,23 +5,30 @@ import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native';
 import { Button, Card, HelperText, List, Text, TextInput } from 'react-native-paper';
-import { createApi, normaliseBaseUrl } from '../../lib/api';
+import { createApi, normaliseBaseUrl, type BackupStatus } from '../../lib/api';
 import { useData } from '../../lib/data';
 import { SUGGESTED_URL, useSettings } from '../../lib/settings';
+import { prettyDate } from '../../lib/dates';
 import { useAppTheme } from '../../lib/theme';
 
 type Check = { state: 'idle' | 'checking' | 'ok' | 'failed'; message?: string };
 
 export default function Settings() {
-  const { config, save, loaded, configured } = useSettings();
+  const { api, config, save, loaded, configured } = useSettings();
   const { sync, syncNow } = useData();
   const { colors } = useAppTheme();
   const router = useRouter();
+  const [backups, setBackups] = useState<BackupStatus | null>(null);
   const [baseUrl, setBaseUrl] = useState(config.baseUrl);
   const [clientId, setClientId] = useState(config.clientId);
   const [clientSecret, setClientSecret] = useState(config.clientSecret);
   const [showSecret, setShowSecret] = useState(false);
   const [check, setCheck] = useState<Check>({ state: 'idle' });
+
+  // An older server, or no connection: the row just isn't shown.
+  useEffect(() => {
+    if (configured) api.backups().then(setBackups).catch(() => setBackups(null));
+  }, [api, configured, sync.lastSyncedAt]);
 
   // Fill the form once the saved settings have loaded.
   useEffect(() => {
@@ -59,6 +66,12 @@ export default function Settings() {
           <List.Item title="Sync" description={`${syncText}${sync.pending ? ` · ${sync.pending} change${sync.pending === 1 ? '' : 's'} waiting` : ''}`}
             left={(p) => <List.Icon {...p} icon={sync.kind === 'offline' ? 'cloud-off-outline' : 'cloud-check-outline'} />}
             right={() => <Button onPress={syncNow} disabled={sync.kind === 'syncing' || !configured}>Sync now</Button>} />
+          {backups ? (
+            <List.Item title="Nightly backup" descriptionNumberOfLines={4}
+              description={backups.error ? `The last one failed: ${backups.error}` : backups.last ? `Last copy ${prettyDate(backups.last)} · ${backups.count} kept on the server` : 'No copy yet'}
+              descriptionStyle={backups.error ? { color: colors.error } : undefined}
+              left={(p) => <List.Icon {...p} icon={backups.error ? 'database-alert-outline' : 'database-check-outline'} />} />
+          ) : null}
         </Card>
 
         <Text variant="titleSmall" style={{ color: colors.primary, marginTop: 8 }}>Server</Text>

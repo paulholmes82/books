@@ -77,10 +77,8 @@ function createRecs({ db, lookup, recommend, now = () => Date.now(), uuid = () =
     return { title: s.title, subtitle: null, authors: [s.author], year: s.year ?? null, isbn13: null, pages: null, subjects: [], coverUrl, olWorkKey: null, googleId: null, source: 'claude' };
   }
 
-  async function refresh({ hint } = {}) {
-    if (!recommend) {
-      throw new HttpError(503, 'Recommendations need a Claude API key: add ANTHROPIC_API_KEY to the server\'s .env');
-    }
+  /** What Claude is told about you: your books, tastes, and what you've turned down. */
+  function reader() {
     const books = db.listBooks();
     const reads = raw.prepare(`SELECT book_id, MAX(finished_on) AS finished FROM reads WHERE deleted_at IS NULL GROUP BY book_id`).all();
     const finished = new Map(reads.map((r) => [r.book_id, r.finished]));
@@ -88,6 +86,7 @@ function createRecs({ db, lookup, recommend, now = () => Date.now(), uuid = () =
       title: b.title,
       author: b.authors.slice(0, 2).join(', '),
       status: b.status,
+      ...(b.pages ? { pages: b.pages } : {}),
       ...(b.rating ? { rating: b.rating } : {}),
       ...(b.tags.length ? { tags: b.tags } : {}),
       ...(b.notes ? { notes: b.notes.slice(0, 300) } : {}),
@@ -95,10 +94,18 @@ function createRecs({ db, lookup, recommend, now = () => Date.now(), uuid = () =
     }));
     const avoid = raw.prepare('SELECT title, authors, kind FROM feedback ORDER BY created_at DESC LIMIT 300').all()
       .map((f) => ({ title: f.title, author: JSON.parse(f.authors)[0] ?? '', why: f.kind }));
+    return { library, prefs: getPrefs(), avoid };
+  }
+
+  async function refresh({ hint } = {}) {
+    if (!recommend) {
+      throw new HttpError(503, 'Recommendations need a Claude API key: add ANTHROPIC_API_KEY to the server\'s .env');
+    }
+    const { library, prefs, avoid } = reader();
     const cleanHint = typeof hint === 'string' ? hint.trim().slice(0, 300) : '';
 
     // Ask for a few spare in case some turn out to be books you already have.
-    const suggestions = await recommend({ library, prefs: getPrefs(), avoid, count: COUNT + 4, hint: cleanHint });
+    const suggestions = await recommend({ library, prefs, avoid, count: COUNT + 4, hint: cleanHint });
 
     const keys = taken();
     const seen = new Set();
@@ -138,7 +145,7 @@ function createRecs({ db, lookup, recommend, now = () => Date.now(), uuid = () =
     return { ok: true };
   }
 
-  return { getPrefs, setPrefs, list, refresh, feedback, available: !!recommend };
+  return { getPrefs, setPrefs, list, refresh, feedback, reader, resolve, available: !!recommend };
 }
 
 module.exports = { createRecs, COUNT };

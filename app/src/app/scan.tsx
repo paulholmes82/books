@@ -1,5 +1,6 @@
 // Scan a book's barcode to add it. Checks the phone's own library first (so a
 // book you already have is recognised even offline), then asks the server.
+// With no connection the barcode is kept and looked up later (see lib/scans.ts).
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
@@ -11,6 +12,7 @@ import { EmptyState } from '../components/ui';
 import type { Book, FoundBook, Status } from '../lib/api';
 import { useData } from '../lib/data';
 import { bookIsbnFromBarcode } from '../lib/isbn';
+import { isNotFound } from '../lib/scans';
 import { useSettings } from '../lib/settings';
 import { useAppTheme } from '../lib/theme';
 
@@ -19,7 +21,16 @@ type Result =
   | { kind: 'found'; book: FoundBook }
   | { kind: 'owned'; book: Book }
   | { kind: 'added'; book: Book; status: Status }
+  | { kind: 'saved'; isbn: string; status: Status }
+  | { kind: 'offline'; isbn: string; message: string }
   | { kind: 'failed'; isbn: string; message: string };
+
+const SAVED: Record<Status, string> = {
+  want_to_read: 'It\'ll go into Want to read',
+  reading: 'It\'ll go in as Reading, started today',
+  read: 'It\'ll go in as Read, finished today',
+  abandoned: 'It\'ll go in as Abandoned',
+};
 
 const ADDED: Record<Status, string> = {
   want_to_read: 'Added to Want to read',
@@ -30,7 +41,7 @@ const ADDED: Record<Status, string> = {
 
 export default function Scan() {
   const [permission, requestPermission] = useCameraPermissions();
-  const { api } = useSettings();
+  const { api, configured, loaded } = useSettings();
   const { store, changed, syncNow } = useData();
   const { colors } = useAppTheme();
   const router = useRouter();
@@ -48,6 +59,7 @@ export default function Scan() {
     try {
       const mine = await store.findCopy({ isbn13: isbn, olWorkKey: null });
       if (mine) return setResult({ kind: 'owned', book: mine });
+      if (!configured) return setResult({ kind: 'offline', isbn, message: 'Reads isn\'t connected to your server yet.' });
       const { book, inLibrary } = await api.byIsbn(isbn);
       const copy = (await store.findCopy(book)) ?? null;
       if (copy) return setResult({ kind: 'owned', book: copy });
@@ -59,7 +71,7 @@ export default function Scan() {
       }
       setResult({ kind: 'found', book });
     } catch (e: any) {
-      setResult({ kind: 'failed', isbn, message: e.status === 404 ? `No book found for ISBN ${isbn}.` : e.message });
+      setResult(isNotFound(e) ? { kind: 'failed', isbn, message: `No book found for ISBN ${isbn}.` } : { kind: 'offline', isbn, message: e.message });
     }
   }
 
@@ -70,6 +82,16 @@ export default function Scan() {
       setResult(existed ? { kind: 'owned', book: saved } : { kind: 'added', book: saved, status });
     } catch (e: any) {
       setResult({ kind: 'failed', isbn: book.isbn13 ?? '', message: e.message });
+    }
+  }
+
+  async function saveForLater(isbn: string, status: Status) {
+    try {
+      await store.addScan(isbn, status);
+      changed();
+      setResult({ kind: 'saved', isbn, status });
+    } catch (e: any) {
+      setResult({ kind: 'failed', isbn, message: e.message });
     }
   }
 
@@ -98,7 +120,7 @@ export default function Scan() {
     <View style={[styles.screen, { backgroundColor: '#000' }]}>
       <CameraView style={StyleSheet.absoluteFill} facing="back" enableTorch={torch}
         barcodeScannerSettings={{ barcodeTypes: ['ean13'] }}
-        onBarcodeScanned={result ? undefined : ({ data }) => onScan(data)} />
+        onBarcodeScanned={result || !loaded ? undefined : ({ data }) => onScan(data)} />
 
       <View style={[styles.top, { paddingTop: insets.top + 4 }]}>
         <IconButton icon="close" iconColor="#fff" onPress={() => router.back()} accessibilityLabel="Close" />
@@ -127,8 +149,30 @@ export default function Scan() {
                 <Text variant="titleMedium">Couldn't add that one</Text>
                 <Text variant="bodyMedium" style={{ color: colors.onSurfaceVariant }}>{result.message}</Text>
                 <View style={styles.buttons}>
-                  <Button onPress={() => router.navigate('/search')}>Search instead</Button>
+                  <Button onPress={() => router.replace({ pathname: '/edit', params: { isbn: result.isbn } })}>Add by hand</Button>
                   <Button mode="contained" icon="barcode-scan" onPress={again}>Scan again</Button>
+                </View>
+              </>
+            ) : result.kind === 'offline' ? (
+              <>
+                <Text variant="titleMedium">Can't look it up right now</Text>
+                <Text variant="bodyMedium" style={{ color: colors.onSurfaceVariant }}>
+                  {result.message} Save the barcode ({result.isbn}) and Reads will find the book when it can. Save it as:
+                </Text>
+                <View style={styles.addRow}>
+                  <Button mode="contained" icon="bookmark-plus-outline" onPress={() => saveForLater(result.isbn, 'want_to_read')} style={styles.flex}>Want to read</Button>
+                  <Button mode="contained-tonal" style={styles.flex} onPress={() => saveForLater(result.isbn, 'reading')}>Reading</Button>
+                  <Button mode="contained-tonal" style={styles.flex} onPress={() => saveForLater(result.isbn, 'read')}>Read</Button>
+                </View>
+                <View style={styles.buttons}><Button onPress={again}>Don't save</Button></View>
+              </>
+            ) : result.kind === 'saved' ? (
+              <>
+                <Text variant="titleMedium">Barcode saved</Text>
+                <Text variant="bodyMedium" style={{ color: colors.onSurfaceVariant }}>{SAVED[result.status]} once Reads can look it up.</Text>
+                <View style={styles.buttons}>
+                  <Button onPress={() => router.replace('/scans')}>See waiting</Button>
+                  <Button mode="contained" icon="barcode-scan" onPress={again}>Scan another</Button>
                 </View>
               </>
             ) : (
@@ -147,8 +191,8 @@ export default function Scan() {
                 {result.kind === 'found' ? (
                   <View style={styles.addRow}>
                     <Button mode="contained" icon="bookmark-plus-outline" onPress={() => add(result.book, 'want_to_read')} style={styles.flex}>Want to read</Button>
-                    <Button mode="contained-tonal" onPress={() => add(result.book, 'reading')}>Reading</Button>
-                    <Button mode="contained-tonal" onPress={() => add(result.book, 'read')}>Read</Button>
+                    <Button mode="contained-tonal" style={styles.flex} onPress={() => add(result.book, 'reading')}>Reading</Button>
+                    <Button mode="contained-tonal" style={styles.flex} onPress={() => add(result.book, 'read')}>Read</Button>
                   </View>
                 ) : null}
                 <View style={styles.buttons}>

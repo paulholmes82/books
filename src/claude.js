@@ -1,5 +1,6 @@
-// Asks Claude for book suggestions. Kept apart from recs.js so tests can use a
-// stand-in, and so the API key is only read here.
+// Asks Claude for book suggestions, and for replies in the chat. Kept apart from
+// recs.js and chat.js so tests can use a stand-in, and so the API key is only
+// read here.
 const Anthropic = require('@anthropic-ai/sdk');
 const { HttpError } = require('./errors');
 
@@ -27,6 +28,25 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
+const CHAT_SCHEMA = {
+  type: 'object',
+  properties: {
+    reply: { type: 'string' },
+    books: SCHEMA.properties.suggestions,
+  },
+  required: ['reply', 'books'],
+  additionalProperties: false,
+};
+
+const CHAT_SYSTEM = `You help one reader choose books, in a chat on their phone. You can see their library (status, rating 1-5, tags, notes), their stated tastes, and books they've turned down.
+Rules:
+- Only name real, published books, under the title and author they are best known by in English.
+- books: the ones you're recommending in this answer, best first, five at most. Leave it empty when they aren't asking for a book. The app shows each as a card with its cover, author and your reason, so don't list the books again in reply.
+- reason: one or two sentences, addressed to the reader as "you", saying why this book fits what they just asked and what they've liked. No spoilers.
+- When they ask what to read from their own list, choose from the books marked want_to_read. Otherwise suggest books they don't have, and never ones they've turned down.
+- Take their constraints literally: "shorter" means fewer pages than the book they named. If nothing fits well, say so.
+- reply: short and conversational, one to three sentences, plain text with no Markdown.`;
+
 const SYSTEM = `You recommend books to one reader, using their reading history and stated tastes.
 Rules:
 - Only suggest real, published books, under the title and author they are best known by in English.
@@ -46,9 +66,39 @@ function explain(e) {
   return e;
 }
 
-function createRecommender({ apiKey, model = MODEL }) {
+/** Sends one request and returns its JSON answer, or throws an error the phone can show. */
+function createAsk({ apiKey, model = MODEL, client = new Anthropic({ apiKey, timeout: 120_000 }) }) {
+  return async function ask({ system, messages, schema, effort }) {
+    let response;
+    try {
+      response = await client.beta.messages.create({
+        model,
+        max_tokens: 16000,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+        thinking: { type: 'adaptive' },
+        output_config: { effort, format: { type: 'json_schema', schema } },
+        system,
+        messages,
+      });
+    } catch (e) {
+      throw explain(e);
+    }
+
+    if (response.stop_reason === 'refusal') throw new HttpError(502, 'Claude declined this request');
+    if (response.stop_reason === 'max_tokens') throw new HttpError(502, 'Claude ran out of room, try again');
+    const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new HttpError(502, 'Claude gave an unreadable answer, try again');
+    }
+  };
+}
+
+function createRecommender({ apiKey, ...rest }) {
   if (!apiKey) return null;
-  const client = new Anthropic({ apiKey, timeout: 120_000 });
+  const ask = createAsk({ apiKey, ...rest });
 
   return async function recommend({ library, prefs, avoid, count, hint }) {
     const prompt = [
@@ -59,31 +109,29 @@ function createRecommender({ apiKey, model = MODEL }) {
       `Suggest ${count} books for me to read next.`,
     ].filter(Boolean).join('\n\n');
 
-    let response;
-    try {
-      response = await client.beta.messages.create({
-        model,
-        max_tokens: 16000,
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
-        thinking: { type: 'adaptive' },
-        output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
-        system: SYSTEM,
-        messages: [{ role: 'user', content: prompt }],
-      });
-    } catch (e) {
-      throw explain(e);
-    }
-
-    if (response.stop_reason === 'refusal') throw new HttpError(502, 'Claude declined this request');
-    if (response.stop_reason === 'max_tokens') throw new HttpError(502, 'Claude ran out of room, try again');
-    const text = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-    try {
-      return JSON.parse(text).suggestions;
-    } catch {
-      throw new HttpError(502, 'Claude gave an unreadable answer, try again');
-    }
+    const answer = await ask({ system: SYSTEM, messages: [{ role: 'user', content: prompt }], schema: SCHEMA, effort: 'medium' });
+    return answer.suggestions;
   };
 }
 
-module.exports = { createRecommender, MODEL };
+function createConverser({ apiKey, ...rest }) {
+  if (!apiKey) return null;
+  const ask = createAsk({ apiKey, ...rest });
+
+  return function converse({ library, prefs, avoid, messages }) {
+    const reader = [
+      `The reader's tastes:\n${JSON.stringify(prefs)}`,
+      `The reader's books:\n${JSON.stringify(library)}`,
+      `Books they've turned down or already read:\n${JSON.stringify(avoid)}`,
+    ].join('\n\n');
+    return ask({
+      // Cached, so follow-up questions in the same chat don't pay for the whole library again.
+      system: [{ type: 'text', text: CHAT_SYSTEM }, { type: 'text', text: reader, cache_control: { type: 'ephemeral' } }],
+      messages,
+      schema: CHAT_SCHEMA,
+      effort: 'low', // a chat should answer quickly
+    });
+  };
+}
+
+module.exports = { createRecommender, createConverser, MODEL };

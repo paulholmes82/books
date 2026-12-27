@@ -8,7 +8,7 @@ import { FlatList, RefreshControl, ScrollView, StyleSheet, useWindowDimensions, 
 import { Button, Chip, FAB, Icon, IconButton, Menu, Searchbar, Text, TouchableRipple } from 'react-native-paper';
 import { BookRow } from '../../components/BookRow';
 import { Cover } from '../../components/Cover';
-import { EmptyState, STATUS_ICONS, STATUSES, SyncBanner } from '../../components/ui';
+import { EmptyState, STATUS_ICONS, STATUSES, ScansBanner, SyncBanner } from '../../components/ui';
 import { STATUS_LABELS, type Status } from '../../lib/api';
 import { useData, useQuery } from '../../lib/data';
 import { usePhonePref } from '../../lib/prefs';
@@ -44,12 +44,14 @@ export default function Library() {
 
   const books = useQuery((s) => s.listBooks({ status, tag, query, sort }), [status, tag, query, sort]);
   const tags = useQuery((s) => s.allTags(), []) ?? [];
+  const scans = useQuery((s) => s.listScans(), []) ?? [];
   const total = useQuery((s) => s.listBooks(), [])?.length ?? 0;
 
   const header = (
     <Tabs.Screen options={{
       headerRight: () => (
         <View style={styles.actions}>
+          <IconButton icon="chart-bar" onPress={() => router.push('/stats')} accessibilityLabel="Your reading stats" />
           <Menu visible={sortOpen} onDismiss={() => setSortOpen(false)}
             anchor={<IconButton icon="sort" onPress={() => setSortOpen(true)} accessibilityLabel="Sort" />}>
             {SORTS.map((s) => (
@@ -64,7 +66,7 @@ export default function Library() {
     }} />
   );
 
-  if (!configured && total === 0) {
+  if (!configured && total === 0 && !scans.length) {
     return (
       <View style={[styles.screen, { backgroundColor: colors.background, justifyContent: 'center' }]}>
         {header}
@@ -83,6 +85,7 @@ export default function Library() {
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
       {header}
       <SyncBanner sync={sync} onPress={syncNow} />
+      <ScansBanner scans={scans} onPress={() => router.push('/scans')} />
       <Searchbar value={query} onChangeText={setQuery} placeholder="Search your library" style={styles.search}
         autoCorrect={false} returnKeyType="search" />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips} style={styles.chipBar}>
